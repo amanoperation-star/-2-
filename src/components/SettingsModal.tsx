@@ -138,6 +138,7 @@ interface SettingsModalProps {
   onOpenWidgetsStudio?: () => void;
   onTestPostPrayerCheckin?: () => void;
   onOpenFullScreenAdhanSimulation?: () => void;
+  onOpenScheduledAdhkarModal?: (period: 'morning' | 'evening') => void;
 }
 
 export const SettingsModal: React.FC<SettingsModalProps> = ({
@@ -163,6 +164,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   onOpenWidgetsStudio,
   onTestPostPrayerCheckin,
   onOpenFullScreenAdhanSimulation,
+  onOpenScheduledAdhkarModal,
 }) => {
   const [internalWidgetConfig, setInternalWidgetConfig] = useState<WidgetStudioConfig>(() =>
     loadWidgetConfig()
@@ -1753,27 +1755,40 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   </select>
                 </label>
 
-                <button
-                  type="button"
-                  onClick={() => handleToggleAdhkarPreview('morning', selectedMorningAdhkarReciter)}
-                  className={`w-full min-h-[44px] px-3 py-2 rounded-xl border text-xs font-bold flex items-center justify-center gap-2 transition-all ${
-                    isMorningPlaying
-                      ? 'bg-rose-600 border-rose-500 text-white'
-                      : 'bg-[#052921] border-[#e5b869]/40 text-[#fbbf24] hover:bg-[#07382e]'
-                  }`}
-                >
-                  {isMorningPlaying ? (
-                    <>
-                      <Square className="w-3.5 h-3.5 fill-current" />
-                      <span>إيقاف تلاوة أذكار الصباح</span>
-                    </>
-                  ) : (
-                    <>
-                      <Play className="w-3.5 h-3.5 fill-current" />
-                      <span>استماع وتجربة أذكار الصباح</span>
-                    </>
+                <div className="flex flex-col sm:flex-row gap-2">
+                  <button
+                    type="button"
+                    onClick={() => handleToggleAdhkarPreview('morning', selectedMorningAdhkarReciter)}
+                    className={`flex-1 min-h-[44px] px-3 py-2 rounded-xl border text-xs font-bold flex items-center justify-center gap-2 transition-all ${
+                      isMorningPlaying
+                        ? 'bg-rose-600 border-rose-500 text-white'
+                        : 'bg-[#052921] border-[#e5b869]/40 text-[#fbbf24] hover:bg-[#07382e]'
+                    }`}
+                  >
+                    {isMorningPlaying ? (
+                      <>
+                        <Square className="w-3.5 h-3.5 fill-current" />
+                        <span>إيقاف تلاوة أذكار الصباح</span>
+                      </>
+                    ) : (
+                      <>
+                        <Play className="w-3.5 h-3.5 fill-current" />
+                        <span>استماع وتجربة أذكار الصباح</span>
+                      </>
+                    )}
+                  </button>
+
+                  {onOpenScheduledAdhkarModal && (
+                    <button
+                      type="button"
+                      onClick={() => onOpenScheduledAdhkarModal('morning')}
+                      className="min-h-[44px] px-3 py-2 rounded-xl border border-[#fbbf24]/50 bg-[#07382e] hover:bg-[#0a4a3d] text-[#fbbf24] text-xs font-bold flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap shrink-0"
+                    >
+                      <Sparkles className="w-3.5 h-3.5 shrink-0" />
+                      <span>معاينة النافذة</span>
+                    </button>
                   )}
-                </button>
+                </div>
               </div>
             </div>
 
@@ -1884,27 +1899,40 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   </select>
                 </label>
 
-                <button
-                  type="button"
-                  onClick={() => handleToggleAdhkarPreview('evening', selectedEveningAdhkarReciter)}
-                  className={`w-full min-h-[44px] px-3 py-2 rounded-xl border text-xs font-bold flex items-center justify-center gap-2 transition-all ${
-                    isEveningPlaying
-                      ? 'bg-rose-600 border-rose-500 text-white'
-                      : 'bg-[#052921] border-[#e5b869]/40 text-[#fbbf24] hover:bg-[#07382e]'
-                  }`}
-                >
-                  {isEveningPlaying ? (
-                    <>
-                      <Square className="w-3.5 h-3.5 fill-current" />
-                      <span>إيقاف تلاوة أذكار المساء</span>
-                    </>
-                  ) : (
-                    <>
-                      <Play className="w-3.5 h-3.5 fill-current" />
-                      <span>استماع وتجربة أذكار المساء</span>
-                    </>
+                <div className="flex flex-col sm:flex-row gap-2">
+                  <button
+                    type="button"
+                    onClick={() => handleToggleAdhkarPreview('evening', selectedEveningAdhkarReciter)}
+                    className={`flex-1 min-h-[44px] px-3 py-2 rounded-xl border text-xs font-bold flex items-center justify-center gap-2 transition-all ${
+                      isEveningPlaying
+                        ? 'bg-rose-600 border-rose-500 text-white'
+                        : 'bg-[#052921] border-[#e5b869]/40 text-[#fbbf24] hover:bg-[#07382e]'
+                    }`}
+                  >
+                    {isEveningPlaying ? (
+                      <>
+                        <Square className="w-3.5 h-3.5 fill-current" />
+                        <span>إيقاف تلاوة أذكار المساء</span>
+                      </>
+                    ) : (
+                      <>
+                        <Play className="w-3.5 h-3.5 fill-current" />
+                        <span>استماع وتجربة أذكار المساء</span>
+                      </>
+                    )}
+                  </button>
+
+                  {onOpenScheduledAdhkarModal && (
+                    <button
+                      type="button"
+                      onClick={() => onOpenScheduledAdhkarModal('evening')}
+                      className="min-h-[44px] px-3 py-2 rounded-xl border border-sky-400/50 bg-[#072b38] hover:bg-[#0b3c4d] text-sky-200 text-xs font-bold flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap shrink-0"
+                    >
+                      <Sparkles className="w-3.5 h-3.5 shrink-0" />
+                      <span>معاينة النافذة</span>
+                    </button>
                   )}
-                </button>
+                </div>
               </div>
             </div>
           </div>
@@ -3902,9 +3930,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
           {/* 🕌 إعدادات إشعار المتابعة الذكية بعد كل صلاة */}
           {renderPostPrayerCheckinSettingsCard()}
-
-          {/* 📱 إعدادات الودجات والشاشة الرئيسية */}
-          {renderWidgetSettingsSection()}
 
           {/* 2. Full-Screen Adhan Modal Design */}
           <div className="p-5 rounded-2xl bg-[#03201a]/85 border border-[#e5b869]/35 space-y-3 shadow-lg">

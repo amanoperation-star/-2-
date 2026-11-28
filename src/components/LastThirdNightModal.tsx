@@ -13,6 +13,7 @@ import {
   RefreshCw,
   ArrowLeft,
   ChevronDown,
+  Clock,
 } from 'lucide-react';
 import { LastThirdNightTheme, NightThirdsInfo, UserSettings } from '../types';
 import {
@@ -29,6 +30,7 @@ import {
   getLocalDateKey,
   loadQiyamStreakState,
   pickNextQiyamVerse,
+  pickTonightQiyamSelection,
   saveQiyamStreakState,
   getWeekSaturdayToFridayStreakView,
   toggleQiyamStreakDate,
@@ -146,6 +148,15 @@ export const LastThirdNightModal: React.FC<LastThirdNightModalProps> = ({
   const [qiyamVerseIdx, setQiyamVerseIdx] = useState<number>(0);
   const [qiyamReciterId, setQiyamReciterId] = useState<QiyamReciterId>('qatami');
   const [qiyamStatus, setQiyamStatus] = useState<'idle' | 'loading' | 'playing' | 'paused'>('idle');
+  const [qiyamAutoplayBlocked, setQiyamAutoplayBlocked] = useState<boolean>(false);
+
+  // Live 1-second clock while modal is open so countdown & start preview update immediately
+  const [liveNow, setLiveNow] = useState<Date>(() => new Date());
+
+  // Local input draft for manual "before_fajr" minutes so typing feels smooth
+  const [beforeFajrDraft, setBeforeFajrDraft] = useState<string>(() =>
+    String(settings.lastThirdBeforeFajrMinutes ?? 30)
+  );
 
   const activeSanctuaryVerse = QIYAM_NIGHT_VERSES[qiyamVerseIdx] || QIYAM_NIGHT_VERSES[0];
 
@@ -157,6 +168,7 @@ export const LastThirdNightModal: React.FC<LastThirdNightModalProps> = ({
     setQiyamVerseIdx(verseIndex);
     setQiyamReciterId(reciter);
     setQiyamStatus('loading');
+    setQiyamAutoplayBlocked(false);
     void adhanPlayer.unlockAudio();
     const res = await adhanPlayer.playQiyamRecitation(
       buildQiyamVerseAudioUrlSets(verse, reciter),
@@ -168,21 +180,48 @@ export const LastThirdNightModal: React.FC<LastThirdNightModalProps> = ({
     );
     if (res === 'playing') {
       setQiyamStatus('playing');
+      setQiyamAutoplayBlocked(false);
     } else if (res === 'blocked') {
       setQiyamStatus('paused');
+      setQiyamAutoplayBlocked(true);
     } else {
       setQiyamStatus('idle');
     }
   };
 
   useEffect(() => {
+    const syncPlayerState = () => {
+      if (adhanPlayer.getActiveType() === 'qiyam_verse') {
+        const s = adhanPlayer.getState();
+        if (s === 'playing') {
+          setQiyamStatus('playing');
+          setQiyamAutoplayBlocked(false);
+        } else if (s === 'loading') {
+          setQiyamStatus('loading');
+        } else if (s === 'paused') {
+          setQiyamStatus('paused');
+          setQiyamAutoplayBlocked(adhanPlayer.isAutoplayBlocked());
+        } else {
+          setQiyamStatus('idle');
+        }
+      }
+    };
+
+    syncPlayerState();
     const unsub = adhanPlayer.subscribe({
       onStateChange: (state, activeType) => {
         if (activeType === 'qiyam_verse') {
-          if (state === 'playing') setQiyamStatus('playing');
-          else if (state === 'loading') setQiyamStatus('loading');
-          else if (state === 'paused') setQiyamStatus('paused');
-          else setQiyamStatus('idle');
+          if (state === 'playing') {
+            setQiyamStatus('playing');
+            setQiyamAutoplayBlocked(false);
+          } else if (state === 'loading') {
+            setQiyamStatus('loading');
+          } else if (state === 'paused') {
+            setQiyamStatus('paused');
+            setQiyamAutoplayBlocked(adhanPlayer.isAutoplayBlocked());
+          } else {
+            setQiyamStatus('idle');
+          }
         } else if (activeType === 'none') {
           setQiyamStatus('idle');
         }
@@ -192,10 +231,47 @@ export const LastThirdNightModal: React.FC<LastThirdNightModalProps> = ({
   }, []);
 
   useEffect(() => {
+    setBeforeFajrDraft(String(settings.lastThirdBeforeFajrMinutes ?? 30));
+  }, [settings.lastThirdBeforeFajrMinutes]);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    setLiveNow(new Date());
+    const interval = window.setInterval(() => {
+      setLiveNow(new Date());
+    }, 1000);
+    return () => window.clearInterval(interval);
+  }, [isOpen]);
+
+  useEffect(() => {
     if (isOpen) {
       setActiveTheme(normalizeModalTheme(settings.lastThirdNightTheme));
       setCalcMaghrib(nightInfo.maghribTimeStr || '18:00');
       setCalcFajr(nightInfo.fajrTimeStr || '05:00');
+
+      const tonight = pickTonightQiyamSelection(
+        `${new Date().toDateString()}-${nightInfo.fajrTimeStr || '05:00'}`
+      );
+      const tonightIdx = QIYAM_NIGHT_VERSES.findIndex((v) => v.id === tonight.verse.id);
+      if (tonightIdx >= 0 && adhanPlayer.getActiveType() !== 'qiyam_verse') {
+        setQiyamVerseIdx(tonightIdx);
+        setQiyamReciterId(tonight.reciterId);
+      }
+
+      if (adhanPlayer.getActiveType() === 'qiyam_verse') {
+        const currentState = adhanPlayer.getState();
+        if (currentState === 'playing') {
+          setQiyamStatus('playing');
+          setQiyamAutoplayBlocked(false);
+        } else if (currentState === 'loading') {
+          setQiyamStatus('loading');
+        } else if (currentState === 'paused') {
+          setQiyamStatus('paused');
+          setQiyamAutoplayBlocked(adhanPlayer.isAutoplayBlocked());
+        }
+      } else {
+        setQiyamAutoplayBlocked(adhanPlayer.isAutoplayBlocked());
+      }
     }
   }, [isOpen, settings.lastThirdNightTheme, nightInfo.maghribTimeStr, nightInfo.fajrTimeStr]);
 
@@ -348,12 +424,44 @@ export const LastThirdNightModal: React.FC<LastThirdNightModalProps> = ({
   const totalRakatsTarget = rakatList.reduce((sum, r) => sum + r.rakat, 0);
   const isWitrCompleted = Boolean(rakatList.find((r) => r.id === 'shaf_witr')?.isCompleted);
 
-  // Shari'ah Night Calculator live output
-  const calculatedNight = calculateNightThirds(calcMaghrib, calcFajr);
+  const activeLastThirdMode: 'astronomical' | 'before_fajr' | 'custom' =
+    settings.lastThirdNightMode || 'astronomical';
+  const activeBeforeFajrMins = Math.min(
+    240,
+    Math.max(5, Math.round(settings.lastThirdBeforeFajrMinutes || 30))
+  );
+  const activeCustomStartTime = settings.lastThirdNightCustomTime || '03:00';
+
+  const liveNightInfo = calculateNightThirds(
+    nightInfo.maghribTimeStr,
+    nightInfo.fajrTimeStr,
+    liveNow,
+    activeLastThirdMode,
+    activeCustomStartTime,
+    activeBeforeFajrMins
+  );
+
+  // Shari'ah Night Calculator live output (respects active start-time mode too)
+  const calculatedNight = calculateNightThirds(
+    calcMaghrib,
+    calcFajr,
+    liveNow,
+    activeLastThirdMode,
+    activeCustomStartTime,
+    activeBeforeFajrMins
+  );
   const totalNightHours = Math.floor(calculatedNight.totalNightMinutes / 60);
   const totalNightRemMins = calculatedNight.totalNightMinutes % 60;
   const oneThirdHours = Math.floor(calculatedNight.lastThirdMinutes / 60);
   const oneThirdRemMins = calculatedNight.lastThirdMinutes % 60;
+
+  const formatOffsetBeforeFajrClock = (fajrStr: string, offsetMins: number): string => {
+    const [fH, fM] = (fajrStr || '05:00').split(':').map(Number);
+    const total = (((fH || 0) * 60 + (fM || 0) - offsetMins) % (24 * 60) + 24 * 60) % (24 * 60);
+    return `${Math.floor(total / 60)
+      .toString()
+      .padStart(2, '0')}:${(total % 60).toString().padStart(2, '0')}`;
+  };
 
   // Ordered Mini Mushaf Surahs
   const orderedMushafSurahs: QiyamMushafSurah[] = [
@@ -370,7 +478,34 @@ export const LastThirdNightModal: React.FC<LastThirdNightModalProps> = ({
   // Auto-entry & Sahar alerts state
   const autoOpenEnabled = settings.lastThirdAutoOpen ?? false;
   const witrEnabled = settings.witrReminderEnabled ?? true;
+  const witrMinutes = settings.witrReminderMinutes || 20;
   const suhoorEnabled = settings.suhoorReminderEnabled ?? false;
+  const suhoorMinutes = settings.suhoorReminderMinutes || 45;
+  const witrClockStr = formatOffsetBeforeFajrClock(liveNightInfo.fajrTimeStr, witrMinutes);
+  const suhoorClockStr = formatOffsetBeforeFajrClock(liveNightInfo.fajrTimeStr, suhoorMinutes);
+
+  const handleApplyStartMode = (
+    mode: 'astronomical' | 'before_fajr' | 'custom',
+    overrides?: { beforeFajrMinutes?: number; customTime?: string; enableAutoOpen?: boolean }
+  ) => {
+    const nextPatch: Partial<UserSettings> = {
+      lastThirdNightEnabled: true,
+      lastThirdNightMode: mode,
+    };
+    if (typeof overrides?.beforeFajrMinutes === 'number') {
+      nextPatch.lastThirdBeforeFajrMinutes = Math.min(
+        240,
+        Math.max(5, Math.round(overrides.beforeFajrMinutes))
+      );
+    }
+    if (overrides?.customTime) {
+      nextPatch.lastThirdNightCustomTime = overrides.customTime;
+    }
+    if (overrides?.enableAutoOpen) {
+      nextPatch.lastThirdAutoOpen = true;
+    }
+    onUpdateSettings?.(nextPatch);
+  };
 
   // Istighfar Percentage
   const istighfarPercent =
@@ -576,9 +711,18 @@ export const LastThirdNightModal: React.FC<LastThirdNightModalProps> = ({
                 </span>
               </div>
               <div className="text-[11px] sm:text-xs text-slate-400 tabular-nums">
-                بداية الثلث: <span className="text-slate-200 font-semibold">{nightInfo.astronomicalLastThirdStr}</span>
-                {' • '}
-                الفجر: <span className="text-slate-200 font-semibold">{nightInfo.fajrTimeStr}</span>
+                بداية الثلث:{' '}
+                <span className="text-[#F3D06B] font-bold">{liveNightInfo.startTimeStr}</span>
+                {activeLastThirdMode !== 'astronomical' && (
+                  <>
+                    {' · '}
+                    <span className="text-slate-400">
+                      الفلكي: {liveNightInfo.astronomicalLastThirdStr}
+                    </span>
+                  </>
+                )}
+                {' · '}
+                الفجر: <span className="text-slate-200 font-semibold">{liveNightInfo.fajrTimeStr}</span>
               </div>
             </div>
 
@@ -587,7 +731,7 @@ export const LastThirdNightModal: React.FC<LastThirdNightModalProps> = ({
               dir="ltr"
               className="text-lg sm:text-xl font-extrabold text-[#10B981] tabular-nums tracking-wider shrink-0"
             >
-              {nightInfo.formattedRemainingToFajr}
+              {liveNightInfo.formattedRemainingToFajr}
             </div>
           </div>
 
@@ -647,6 +791,223 @@ export const LastThirdNightModal: React.FC<LastThirdNightModalProps> = ({
           {/* ======================================================= */}
           {activeSection === 'rakats' && (
             <div className="space-y-5">
+              {/* Card 0: 🕰️ ضبط بداية الثلث الأخير من الليل */}
+              <section
+                style={{ backgroundColor: cardBg, borderColor }}
+                className="rounded-2xl border p-4 sm:p-5 space-y-4"
+              >
+                <div className="flex items-center justify-between gap-2 flex-wrap">
+                  <h3 className="text-base sm:text-lg font-bold text-white flex items-center gap-2">
+                    <Clock className="w-4 h-4 text-[#F3D06B] shrink-0" />
+                    <span>ضبط بداية الثلث الأخير من الليل</span>
+                  </h3>
+
+                  <div className="flex items-center gap-2 text-xs tabular-nums">
+                    <span className="font-bold text-[#F3D06B]">
+                      يبدأ {liveNightInfo.startTimeStr}
+                    </span>
+                    <span className="text-slate-500">·</span>
+                    <span
+                      className={
+                        liveNightInfo.isLastThirdNow
+                          ? 'font-bold text-[#10B981]'
+                          : 'text-slate-300 font-semibold'
+                      }
+                    >
+                      {liveNightInfo.isLastThirdNow ? 'نشط الآن' : 'مُجدوَل'}
+                    </span>
+                  </div>
+                </div>
+
+                {/* 3-Mode Segmented Control */}
+                <div
+                  style={{ backgroundColor: innerBg, borderColor: 'rgba(212, 175, 55, 0.25)' }}
+                  className="grid grid-cols-3 gap-1.5 p-1.5 rounded-xl border"
+                >
+                  {(
+                    [
+                      { id: 'astronomical' as const, label: 'فلكي تلقائي' },
+                      { id: 'before_fajr' as const, label: 'قبل الفجر بدقائق' },
+                      { id: 'custom' as const, label: 'وقت مخصص' },
+                    ]
+                  ).map((modeOpt) => {
+                    const isSelected = activeLastThirdMode === modeOpt.id;
+                    return (
+                      <button
+                        key={modeOpt.id}
+                        type="button"
+                        onClick={() =>
+                          handleApplyStartMode(modeOpt.id, {
+                            enableAutoOpen: modeOpt.id !== 'astronomical' ? true : undefined,
+                          })
+                        }
+                        style={isSelected ? { background: goldGradient } : undefined}
+                        className={`min-h-[44px] px-2 sm:px-3 py-2 rounded-lg text-[11px] sm:text-xs whitespace-nowrap transition-all duration-150 cursor-pointer flex items-center justify-center ${
+                          isSelected
+                            ? 'text-[#060B09] font-extrabold shadow-sm'
+                            : 'text-slate-300 font-bold hover:text-white hover:bg-white/5'
+                        }`}
+                      >
+                        {modeOpt.label}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {/* Conditional Controls for Active Mode */}
+                {activeLastThirdMode === 'astronomical' && (
+                  <div
+                    style={{ backgroundColor: innerBg }}
+                    className="rounded-xl border border-[#D4AF37]/25 px-4 py-3 text-xs text-slate-300 flex flex-wrap items-center justify-between gap-2 tabular-nums"
+                  >
+                    <span>
+                      ثلث الليل الشرعي بين المغرب ({liveNightInfo.maghribTimeStr}) والفجر (
+                      {liveNightInfo.fajrTimeStr})
+                    </span>
+                    <span className="font-bold text-[#10B981]">
+                      البداية الفلكية: {liveNightInfo.astronomicalLastThirdStr}
+                    </span>
+                  </div>
+                )}
+
+                {activeLastThirdMode === 'before_fajr' && (
+                  <div
+                    style={{ backgroundColor: innerBg }}
+                    className="rounded-xl border border-[#D4AF37]/25 p-3.5 space-y-3"
+                  >
+                    <div className="flex flex-wrap items-center gap-2">
+                      {[30, 45, 60, 90, 120].map((mins) => {
+                        const isPicked = activeBeforeFajrMins === mins;
+                        return (
+                          <button
+                            key={mins}
+                            type="button"
+                            onClick={() => {
+                              setBeforeFajrDraft(String(mins));
+                              handleApplyStartMode('before_fajr', {
+                                beforeFajrMinutes: mins,
+                                enableAutoOpen: true,
+                              });
+                            }}
+                            className={`min-h-[44px] px-3.5 py-2 rounded-xl border text-xs font-bold whitespace-nowrap tabular-nums transition-all cursor-pointer ${
+                              isPicked
+                                ? 'bg-[#10B981]/20 border-[#10B981] text-[#10B981]'
+                                : 'border-[#D4AF37]/25 text-slate-300 hover:border-[#F3D06B]/60 hover:text-white'
+                            }`}
+                          >
+                            {toArabicDigits(mins)} دقيقة
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+                      <label className="flex items-center gap-2.5 text-xs font-bold text-slate-200">
+                        <span>مدة مخصصة قبل الفجر:</span>
+                        <input
+                          type="number"
+                          inputMode="numeric"
+                          min={5}
+                          max={240}
+                          value={beforeFajrDraft}
+                          onChange={(e) => {
+                            const raw = e.target.value;
+                            setBeforeFajrDraft(raw);
+                            const num = Number(raw);
+                            if (!Number.isNaN(num) && num >= 5 && num <= 240) {
+                              handleApplyStartMode('before_fajr', {
+                                beforeFajrMinutes: num,
+                                enableAutoOpen: true,
+                              });
+                            }
+                          }}
+                          onBlur={() => {
+                            const num = Number(beforeFajrDraft);
+                            const clamped = Number.isNaN(num)
+                              ? activeBeforeFajrMins
+                              : Math.min(240, Math.max(5, Math.round(num)));
+                            setBeforeFajrDraft(String(clamped));
+                            if (clamped !== activeBeforeFajrMins) {
+                              handleApplyStartMode('before_fajr', {
+                                beforeFajrMinutes: clamped,
+                              });
+                            }
+                          }}
+                          style={{ backgroundColor: cardBg }}
+                          className="w-20 min-h-[44px] px-3 rounded-xl border border-[#D4AF37]/40 text-center text-sm font-extrabold text-[#F3D06B] tabular-nums focus:outline-none focus:border-[#F3D06B]"
+                        />
+                        <span className="text-slate-400">دقيقة</span>
+                      </label>
+
+                      <div className="text-xs text-slate-300 tabular-nums">
+                        المعاينة: <strong className="text-[#F3D06B]">{liveNightInfo.startTimeStr}</strong>
+                        {' · '}
+                        <span>الفلكي {liveNightInfo.astronomicalLastThirdStr}</span>
+                      </div>
+                    </div>
+                  </div>
+                )}
+
+                {activeLastThirdMode === 'custom' && (
+                  <div
+                    style={{ backgroundColor: innerBg }}
+                    className="rounded-xl border border-[#D4AF37]/25 p-3.5 flex flex-wrap items-center justify-between gap-3"
+                  >
+                    <label className="flex items-center gap-3 text-xs sm:text-sm font-bold text-slate-200">
+                      <span>اختر ساعة البداية:</span>
+                      <input
+                        type="time"
+                        value={activeCustomStartTime}
+                        onChange={(e) => {
+                          if (!e.target.value) return;
+                          handleApplyStartMode('custom', {
+                            customTime: e.target.value,
+                            enableAutoOpen: true,
+                          });
+                        }}
+                        style={{ backgroundColor: cardBg }}
+                        className="min-h-[44px] px-3.5 rounded-xl border border-[#D4AF37]/45 text-sm sm:text-base font-extrabold text-[#F3D06B] tabular-nums focus:outline-none focus:border-[#F3D06B]"
+                      />
+                    </label>
+
+                    <div className="text-xs text-slate-300 tabular-nums">
+                      الفجر: <strong className="text-[#10B981]">{liveNightInfo.fajrTimeStr}</strong>
+                      {' · '}
+                      <span>الفلكي {liveNightInfo.astronomicalLastThirdStr}</span>
+                    </div>
+                  </div>
+                )}
+
+                {/* Auto-Open & Recitation Link Row */}
+                <div
+                  style={{ backgroundColor: innerBg }}
+                  className="flex items-center justify-between gap-4 p-3.5 rounded-xl border border-[#D4AF37]/20"
+                >
+                  <div className="space-y-0.5 text-right">
+                    <div className="text-xs sm:text-sm font-bold text-white">
+                      فتح النافذة تلقائياً مع صوت التلاوة عند حلول الوقت
+                    </div>
+                    <p className="text-[11px] sm:text-xs text-slate-400">
+                      يتحدث وقت البطاقة والودجت والإشعار فوراً عند الساعة{' '}
+                      <span className="text-[#F3D06B] font-bold tabular-nums">
+                        {liveNightInfo.startTimeStr}
+                      </span>
+                    </p>
+                  </div>
+                  <ToggleSwitch
+                    checked={autoOpenEnabled}
+                    inactiveBg={cardBg}
+                    onChange={(checked) =>
+                      onUpdateSettings?.({
+                        lastThirdAutoOpen: checked,
+                        lastThirdNightEnabled: true,
+                      })
+                    }
+                    label="فتح النافذة تلقائياً مع صوت التلاوة عند حلول الوقت"
+                  />
+                </div>
+              </section>
+
               {/* Card 1: 🧮 حاسبة الليل الشرعي */}
               <section
                 style={{ backgroundColor: cardBg, borderColor }}
@@ -725,8 +1086,13 @@ export const LastThirdNightModal: React.FC<LastThirdNightModalProps> = ({
                   <div className="rounded-xl bg-[#10B981]/12 border border-[#10B981] p-3 text-center space-y-1">
                     <div className="text-[11px] font-bold text-[#10B981]">بداية الثلث الأخير</div>
                     <div className="text-sm sm:text-base font-extrabold text-[#F3D06B] tabular-nums">
-                      {calculatedNight.astronomicalLastThirdStr}
+                      {calculatedNight.startTimeStr}
                     </div>
+                    {activeLastThirdMode !== 'astronomical' && (
+                      <div className="text-[10px] text-slate-300 tabular-nums">
+                        الفلكي {calculatedNight.astronomicalLastThirdStr}
+                      </div>
+                    )}
                   </div>
 
                   <div
@@ -923,6 +1289,26 @@ export const LastThirdNightModal: React.FC<LastThirdNightModalProps> = ({
                   </div>
                 </div>
 
+                {qiyamAutoplayBlocked && qiyamStatus !== 'playing' && (
+                  <div
+                    style={{ backgroundColor: innerBg }}
+                    className="rounded-xl border border-[#F3D06B]/55 px-3.5 py-2.5 flex items-center justify-between gap-3 flex-wrap"
+                  >
+                    <span className="text-xs font-bold text-[#F3D06B]">
+                      أوقف المتصفح التشغيل التلقائي للصوت — اضغط للتلاوة الآن
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => void handlePlaySanctuaryQiyamVerse(qiyamVerseIdx, qiyamReciterId)}
+                      style={{ background: goldGradient }}
+                      className="min-h-[44px] px-4 py-2 rounded-xl text-xs font-extrabold text-[#060B09] flex items-center gap-1.5 cursor-pointer shrink-0"
+                    >
+                      <Play className="w-4 h-4 fill-current" />
+                      <span>تشغيل التلاوة الآن</span>
+                    </button>
+                  </div>
+                )}
+
                 <div className="flex flex-wrap items-center gap-2">
                   <button
                     type="button"
@@ -939,7 +1325,7 @@ export const LastThirdNightModal: React.FC<LastThirdNightModalProps> = ({
                         void handlePlaySanctuaryQiyamVerse(qiyamVerseIdx, qiyamReciterId);
                       }
                     }}
-                    className={`min-h-[42px] px-4 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 cursor-pointer transition-all ${
+                    className={`min-h-[44px] px-4 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 cursor-pointer transition-all ${
                       qiyamStatus === 'playing'
                         ? 'bg-[#10B981] text-[#060B09]'
                         : 'bg-[#0D2C24] border border-[#D4AF37]/50 text-[#F3D06B] hover:border-[#F3D06B]'
@@ -966,7 +1352,7 @@ export const LastThirdNightModal: React.FC<LastThirdNightModalProps> = ({
                       void handlePlaySanctuaryQiyamVerse(qiyamVerseIdx, nextReciter);
                     }}
                     style={{ backgroundColor: innerBg }}
-                    className="min-h-[42px] px-3.5 py-2 rounded-xl border border-[#D4AF37]/30 hover:border-[#F3D06B] text-[#F3D06B] text-xs font-bold flex items-center gap-1.5 cursor-pointer transition-colors"
+                    className="min-h-[44px] px-3.5 py-2 rounded-xl border border-[#D4AF37]/30 hover:border-[#F3D06B] text-[#F3D06B] text-xs font-bold flex items-center gap-1.5 cursor-pointer transition-colors"
                   >
                     <RefreshCw className="w-3.5 h-3.5 shrink-0" />
                     <span>
@@ -981,7 +1367,7 @@ export const LastThirdNightModal: React.FC<LastThirdNightModalProps> = ({
                       void handlePlaySanctuaryQiyamVerse(nextIdx, qiyamReciterId);
                     }}
                     style={{ backgroundColor: innerBg }}
-                    className="min-h-[42px] px-3.5 py-2 rounded-xl border border-[#D4AF37]/30 hover:border-[#F3D06B] text-slate-200 hover:text-[#F3D06B] text-xs font-bold flex items-center gap-1.5 cursor-pointer transition-colors"
+                    className="min-h-[44px] px-3.5 py-2 rounded-xl border border-[#D4AF37]/30 hover:border-[#F3D06B] text-slate-200 hover:text-[#F3D06B] text-xs font-bold flex items-center gap-1.5 cursor-pointer transition-colors"
                   >
                     <ArrowLeft className="w-3.5 h-3.5 shrink-0" />
                     <span>
@@ -1139,57 +1525,126 @@ export const LastThirdNightModal: React.FC<LastThirdNightModalProps> = ({
                     />
                   </div>
 
-                  {/* Toggle 2: Witr Alarm (30 mins before Fajr) */}
+                  {/* Toggle 2: Witr Alarm */}
                   <div
                     style={{ backgroundColor: innerBg }}
-                    className="flex items-center justify-between gap-4 p-3.5 rounded-xl border border-[#D4AF37]/20"
+                    className="p-3.5 rounded-xl border border-[#D4AF37]/20 space-y-2.5"
                   >
-                    <div className="space-y-0.5 text-right">
-                      <div className="text-sm font-bold text-white flex items-center gap-1.5">
-                        <BellRing className="w-3.5 h-3.5 text-[#F3D06B]" />
-                        <span>منبّه صلاة الوتر</span>
+                    <div className="flex items-center justify-between gap-4">
+                      <div className="space-y-0.5 text-right">
+                        <div className="text-sm font-bold text-white flex items-center gap-1.5">
+                          <BellRing className="w-3.5 h-3.5 text-[#F3D06B]" />
+                          <span>منبّه صلاة الوتر</span>
+                        </div>
+                        <p className="text-xs text-slate-400 tabular-nums">
+                          قبل الفجر بـ {toArabicDigits(witrMinutes)} دقيقة · الساعة {witrClockStr}
+                        </p>
                       </div>
-                      <p className="text-xs text-slate-400">
-                        تذكير هادئ بأداء الوتر قبل أذان الفجر بـ ٣٠ دقيقة
-                      </p>
+                      <ToggleSwitch
+                        checked={witrEnabled}
+                        inactiveBg={cardBg}
+                        onChange={(checked) =>
+                          onUpdateSettings?.({
+                            witrReminderEnabled: checked,
+                            witrReminderMinutes: witrMinutes,
+                          })
+                        }
+                        label="منبّه صلاة الوتر"
+                      />
                     </div>
-                    <ToggleSwitch
-                      checked={witrEnabled}
-                      inactiveBg={cardBg}
-                      onChange={(checked) =>
-                        onUpdateSettings?.({
-                          witrReminderEnabled: checked,
-                          witrReminderMinutes: 30,
-                        })
-                      }
-                      label="منبّه صلاة الوتر"
-                    />
+                    {witrEnabled && (
+                      <div className="flex items-center gap-1.5 flex-wrap pt-1">
+                        {([15, 20, 30] as const).map((m) => (
+                          <button
+                            key={m}
+                            type="button"
+                            onClick={() =>
+                              onUpdateSettings?.({
+                                witrReminderEnabled: true,
+                                witrReminderMinutes: m,
+                              })
+                            }
+                            className={`min-h-[36px] px-3 py-1 rounded-lg border text-xs font-bold tabular-nums whitespace-nowrap cursor-pointer transition-colors ${
+                              witrMinutes === m
+                                ? 'bg-[#10B981]/20 border-[#10B981] text-[#10B981]'
+                                : 'border-[#D4AF37]/25 text-slate-300 hover:border-[#F3D06B]/60'
+                            }`}
+                          >
+                            قبل {toArabicDigits(m)} د
+                          </button>
+                        ))}
+                      </div>
+                    )}
                   </div>
 
-                  {/* Toggle 3: Suhoor & Istighfar Alarm (45 mins before Fajr) */}
+                  {/* Toggle 3: Suhoor & Istighfar Alarm */}
                   <div
                     style={{ backgroundColor: innerBg }}
-                    className="flex items-center justify-between gap-4 p-3.5 rounded-xl border border-[#D4AF37]/20"
+                    className="p-3.5 rounded-xl border border-[#D4AF37]/20 space-y-2.5"
                   >
-                    <div className="space-y-0.5 text-right">
-                      <div className="text-sm font-bold text-white">
-                        منبّه السحور والاستغفار
+                    <div className="flex items-center justify-between gap-4">
+                      <div className="space-y-0.5 text-right">
+                        <div className="text-sm font-bold text-white">
+                          منبّه السحور والاستغفار
+                        </div>
+                        <p className="text-xs text-slate-400 tabular-nums">
+                          قبل الفجر بـ {toArabicDigits(suhoorMinutes)} دقيقة · الساعة {suhoorClockStr}
+                        </p>
                       </div>
-                      <p className="text-xs text-slate-400">
-                        تنبيه للسحور والاستغفار بالأسحار قبل أذان الفجر بـ ٤٥ دقيقة
-                      </p>
+                      <ToggleSwitch
+                        checked={suhoorEnabled}
+                        inactiveBg={cardBg}
+                        onChange={(checked) =>
+                          onUpdateSettings?.({
+                            suhoorReminderEnabled: checked,
+                            suhoorReminderMinutes: suhoorMinutes,
+                          })
+                        }
+                        label="منبّه السحور والاستغفار"
+                      />
                     </div>
-                    <ToggleSwitch
-                      checked={suhoorEnabled}
-                      inactiveBg={cardBg}
-                      onChange={(checked) =>
-                        onUpdateSettings?.({
-                          suhoorReminderEnabled: checked,
-                          suhoorReminderMinutes: 45,
-                        })
-                      }
-                      label="منبّه السحور والاستغفار"
-                    />
+                    {suhoorEnabled && (
+                      <div className="flex items-center gap-1.5 flex-wrap pt-1">
+                        {[30, 45, 60, 90].map((m) => (
+                          <button
+                            key={m}
+                            type="button"
+                            onClick={() =>
+                              onUpdateSettings?.({
+                                suhoorReminderEnabled: true,
+                                suhoorReminderMinutes: m,
+                              })
+                            }
+                            className={`min-h-[36px] px-3 py-1 rounded-lg border text-xs font-bold tabular-nums whitespace-nowrap cursor-pointer transition-colors ${
+                              suhoorMinutes === m
+                                ? 'bg-[#10B981]/20 border-[#10B981] text-[#10B981]'
+                                : 'border-[#D4AF37]/25 text-slate-300 hover:border-[#F3D06B]/60'
+                            }`}
+                          >
+                            قبل {toArabicDigits(m)} د
+                          </button>
+                        ))}
+                        {activeLastThirdMode === 'before_fajr' &&
+                          ![30, 45, 60, 90].includes(activeBeforeFajrMins) && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                onUpdateSettings?.({
+                                  suhoorReminderEnabled: true,
+                                  suhoorReminderMinutes: activeBeforeFajrMins,
+                                })
+                              }
+                              className={`min-h-[36px] px-3 py-1 rounded-lg border text-xs font-bold tabular-nums whitespace-nowrap cursor-pointer transition-colors ${
+                                suhoorMinutes === activeBeforeFajrMins
+                                  ? 'bg-[#10B981]/20 border-[#10B981] text-[#10B981]'
+                                  : 'border-[#D4AF37]/25 text-slate-300 hover:border-[#F3D06B]/60'
+                              }`}
+                            >
+                              مع البداية ({toArabicDigits(activeBeforeFajrMins)} د)
+                            </button>
+                          )}
+                      </div>
+                    )}
                   </div>
                 </div>
 
@@ -1412,7 +1867,7 @@ export const LastThirdNightModal: React.FC<LastThirdNightModalProps> = ({
             ﴿تَتَجَافَىٰ جُنُوبُهُمْ عَنِ الْمَضَاجِعِ يَدْعُونَ رَبَّهُمْ خَوْفًا وَطَمَعًا﴾
           </span>
           <span className="text-xs sm:text-sm font-bold text-[#10B981] tabular-nums" dir="ltr">
-            {nightInfo.astronomicalLastThirdStr} ← {nightInfo.fajrTimeStr}
+            {liveNightInfo.startTimeStr} ← {liveNightInfo.fajrTimeStr}
           </span>
         </div>
       </div>

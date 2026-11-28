@@ -117,7 +117,7 @@ export interface UserSettings {
   // وضع الثلث الأخير من الليل (قيام الليل والتهجد والاستغفار بالأسحار)
   lastThirdNightEnabled?: boolean;
   lastThirdNightMode?: 'astronomical' | 'before_fajr' | 'custom';
-  lastThirdBeforeFajrMinutes?: 15 | 30 | 45 | 60;
+  lastThirdBeforeFajrMinutes?: number;
   lastThirdNightCustomTime?: string; // e.g. "03:00"
   lastThirdNightTheme?: 'celestial' | 'dimmed' | 'oled';
   lastThirdAutoOpen?: boolean;
@@ -127,7 +127,7 @@ export interface UserSettings {
   witrReminderEnabled?: boolean;
   witrReminderMinutes?: 15 | 20 | 30;
   suhoorReminderEnabled?: boolean;
-  suhoorReminderMinutes?: 30 | 45 | 60;
+  suhoorReminderMinutes?: number;
   meetingModeEnabled?: boolean;
   // التبديل التلقائي الذكي لمظهر النهار والليل
   autoThemeEnabled?: boolean;

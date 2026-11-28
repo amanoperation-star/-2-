@@ -45,7 +45,6 @@ import { PostPrayerTasbihModal } from './PostPrayerTasbihModal';
 import { SurahKahfCompanion } from './SurahKahfCompanion';
 import { GoldenHourDuasModal } from './GoldenHourDuasModal';
 import { JumuahSunanCard } from './JumuahSunanCard';
-import { LastThirdNightModal } from './LastThirdNightModal';
 import { SujudSahwModal } from './SujudSahwModal';
 import { SelectedSurahModalData, SurahReaderModal } from './SurahReaderModal';
 import { applyPrayerTimeOffsets, calculateNightThirds, calculatePrayerTimes } from '../utils/prayerCalculator';
@@ -104,6 +103,7 @@ interface PrayerTimesCardProps {
   onOpenTravelTab?: () => void;
   onOpenFullScreenAdhan?: (prayerKey: PrayerName, prayerNameAr?: string) => void;
   isGlobalFullScreenAdhanOpen?: boolean;
+  onOpenLastThirdModal?: () => void;
 }
 
 interface PrayerInfo {
@@ -191,6 +191,7 @@ export const PrayerTimesCard: React.FC<PrayerTimesCardProps> = ({
   onOpenTravelTab,
   onOpenFullScreenAdhan,
   isGlobalFullScreenAdhanOpen = false,
+  onOpenLastThirdModal,
 }) => {
   const [currentTime, setCurrentTime] = useState<Date>(new Date());
   const [nextPrayerKey, setNextPrayerKey] = useState<PrayerName>('fajr');
@@ -335,7 +336,6 @@ export const PrayerTimesCard: React.FC<PrayerTimesCardProps> = ({
   });
 
   // Last Third of the Night State & Qiyam Verse Auto-Recitation Toast
-  const [isLastThirdModalOpen, setIsLastThirdModalOpen] = useState<boolean>(false);
   const [simulateLastThirdNight, setSimulateLastThirdNight] = useState<boolean>(false);
   const [isQiyamToastOpen, setIsQiyamToastOpen] = useState<boolean>(false);
   const [activeQiyamReciter, setActiveQiyamReciter] = useState<QiyamReciterId>('qatami');
@@ -345,8 +345,6 @@ export const PrayerTimesCard: React.FC<PrayerTimesCardProps> = ({
   const [qiyamPlaybackState, setQiyamPlaybackState] = useState<QiyamToastPlaybackState>('paused');
   const lastThirdAutoOpenedRef = useRef<string>('');
   const qiyamNightInitRef = useRef<string>('');
-  const witrAlertSentRef = useRef<string>('');
-  const suhoorAlertSentRef = useRef<string>('');
 
   // Feature: Interactive Sujud As-Sahw Guide Modal
   const [isSujudSahwModalOpen, setIsSujudSahwModalOpen] = useState<boolean>(false);
@@ -452,7 +450,7 @@ export const PrayerTimesCard: React.FC<PrayerTimesCardProps> = ({
     };
     const handleSunanToggle = () => setSimulateJumuahSunan((prev) => !prev);
     const handleGoldenHourToggle = () => setSimulateGoldenHour((prev) => !prev);
-    const handleOpenLastThird = () => setIsLastThirdModalOpen(true);
+    const handleOpenLastThird = () => onOpenLastThirdModal?.();
     const handleToggleLastThirdSim = () => {
       setSimulateLastThirdNight((prev) => {
         const next = !prev;
@@ -480,7 +478,7 @@ export const PrayerTimesCard: React.FC<PrayerTimesCardProps> = ({
       window.removeEventListener('open_last_third_night_simulation', handleOpenLastThird);
       window.removeEventListener('toggle_last_third_simulation', handleToggleLastThirdSim);
     };
-  }, [nextPrayerKey]);
+  }, [nextPrayerKey, onOpenLastThirdModal]);
 
   const isFullScreenActiveRef = useRef<boolean>(false);
   isFullScreenActiveRef.current = isFullScreenAdhanOpen || isGlobalFullScreenAdhanOpen;
@@ -900,160 +898,66 @@ export const PrayerTimesCard: React.FC<PrayerTimesCardProps> = ({
         setActiveQiyamReciter(detail.reciterId);
       }
       setIsQiyamToastOpen(true);
-      if (adhanPlayer.getActiveType() === 'qiyam_verse' && adhanPlayer.getState() === 'playing') {
-        setQiyamPlaybackState('playing');
-      } else if (adhanPlayer.getState() === 'loading') {
-        setQiyamPlaybackState('loading');
+      if (adhanPlayer.getActiveType() === 'qiyam_verse') {
+        const s = adhanPlayer.getState();
+        if (s === 'playing') setQiyamPlaybackState('playing');
+        else if (s === 'loading') setQiyamPlaybackState('loading');
+        else if (s === 'paused') {
+          setQiyamPlaybackState(adhanPlayer.isAutoplayBlocked() ? 'blocked' : 'paused');
+        }
       }
+    };
+
+    const onScheduleUpdated = () => {
+      lastThirdAutoOpenedRef.current = '';
     };
 
     window.addEventListener('simulate_last_third_qiyam_toast', onSimulateQiyamToast);
     window.addEventListener('mihrab_global_last_third_entered', onGlobalLastThirdEntered);
+    window.addEventListener('mihrab_last_third_schedule_updated', onScheduleUpdated);
     return () => {
       window.removeEventListener('simulate_last_third_qiyam_toast', onSimulateQiyamToast);
       window.removeEventListener('mihrab_global_last_third_entered', onGlobalLastThirdEntered);
+      window.removeEventListener('mihrab_last_third_schedule_updated', onScheduleUpdated);
     };
   }, [todayDateKey, nextNightFajrStr, meetingModeEnabled, settings.volume]);
 
   useEffect(() => {
+    const scheduleSig = `${settings.lastThirdNightMode || 'astronomical'}|${nightThirds.startTimeStr}`;
     const nightCycleKey = `${todayDateKey}-${nextNightFajrStr}`;
+    const triggerKey = `${nightCycleKey}|${scheduleSig}`;
 
     const isGeneralQuietNow = shouldSuppressGeneralNotification(quietModeState, currentTime);
 
-    if (isLastThirdActive && lastThirdAutoOpenedRef.current !== nightCycleKey) {
-      let alreadyTriggeredGlobally = false;
-      try {
-        alreadyTriggeredGlobally =
-          localStorage.getItem('last_third_auto_triggered_night_key') === nightCycleKey;
-      } catch {
-        alreadyTriggeredGlobally = false;
-      }
-
-      const shouldAutoAct =
-        settings.lastThirdAutoOpen ||
-        settings.lastThirdAutoOpenAdhkar ||
-        (nightThirds.isLastThirdNow && settings.lastThirdNightEnabled !== false);
-
-      if (shouldAutoAct) {
-        lastThirdAutoOpenedRef.current = nightCycleKey;
-        if (!isGeneralQuietNow) {
-          const tonight = pickTonightQiyamSelection(nightCycleKey);
-          const reciterInfo = QIYAM_RECITERS[tonight.reciterId];
-
-          if (nightThirds.isLastThirdNow && settings.lastThirdNightEnabled !== false && !alreadyTriggeredGlobally) {
-            try {
-              localStorage.setItem('last_third_auto_triggered_night_key', nightCycleKey);
-            } catch {
-              // ignore storage quota errors
-            }
-            void startQiyamVersePlayback(tonight.verse, tonight.reciterId, true);
-            if (!notificationsMuted) {
-              void backgroundService.sendLastThirdNotification({
-                verseText: tonight.verse.verse,
-                surah: tonight.verse.surah,
-                reciterNameAr: reciterInfo.nameAr,
-                fajrTime12: nextNightFajrStr,
-                remainingToFajr: nightThirds.formattedRemainingToFajr,
-              });
-            }
-          } else if (alreadyTriggeredGlobally) {
-            setActiveQiyamVerse(tonight.verse);
-            setActiveQiyamReciter(tonight.reciterId);
-            setIsQiyamToastOpen(true);
-            if (adhanPlayer.getActiveType() === 'qiyam_verse' && adhanPlayer.getState() === 'playing') {
-              setQiyamPlaybackState('playing');
-            }
-          }
-
-          if (settings.lastThirdAutoOpenAdhkar && onNavigateToAdhkar) {
-            onNavigateToAdhkar();
-          }
-          if (settings.lastThirdAutoOpen) {
-            setIsLastThirdModalOpen(true);
-          }
+    if (simulateLastThirdNight && lastThirdAutoOpenedRef.current !== `sim-${triggerKey}`) {
+      lastThirdAutoOpenedRef.current = `sim-${triggerKey}`;
+      if (!isGeneralQuietNow) {
+        const tonight = pickTonightQiyamSelection(nightCycleKey);
+        setActiveQiyamVerse(tonight.verse);
+        setActiveQiyamReciter(tonight.reciterId);
+        void startQiyamVersePlayback(tonight.verse, tonight.reciterId, true);
+        if (settings.lastThirdAutoOpenAdhkar && onNavigateToAdhkar) {
+          onNavigateToAdhkar();
         }
-      }
-    }
-
-    // Independent Witr & Suhoor Alerts before Fajr
-    if (nightThirds.isNightTime) {
-      const remainingMinsToFajr = nightThirds.remainingSecondsToFajr / 60;
-
-      if (settings.witrReminderEnabled !== false) {
-        const witrTarget = settings.witrReminderMinutes || 20;
-        if (
-          remainingMinsToFajr <= witrTarget &&
-          remainingMinsToFajr > witrTarget - 1 &&
-          witrAlertSentRef.current !== nightCycleKey
-        ) {
-          witrAlertSentRef.current = nightCycleKey;
-          if (!isGeneralQuietNow) {
-            if (settings.lastThirdFadeInAlarm !== false) {
-              adhanPlayer.playGentleFadeInAlarm();
-            }
-            if (!notificationsMuted) {
-              backgroundService.sendPrayerNotification(
-                'منبّه صلاة الوتر',
-                `متبقي ${witrTarget} دقيقة على أذان الفجر — اجعلوا آخر صلاتكم بالليل وتراً`
-              );
-            }
-          }
-        }
-      }
-
-      if (settings.suhoorReminderEnabled === true) {
-        const suhoorTarget = settings.suhoorReminderMinutes || 45;
-        if (
-          remainingMinsToFajr <= suhoorTarget &&
-          remainingMinsToFajr > suhoorTarget - 1 &&
-          suhoorAlertSentRef.current !== nightCycleKey
-        ) {
-          suhoorAlertSentRef.current = nightCycleKey;
-          if (!isGeneralQuietNow) {
-            if (settings.lastThirdFadeInAlarm !== false) {
-              adhanPlayer.playGentleFadeInAlarm();
-            }
-            if (!notificationsMuted) {
-              backgroundService.sendPrayerNotification(
-                'منبّه السحور المبارك',
-                `متبقي ${suhoorTarget} دقيقة على أذان الفجر — تسحروا فإن في السحور بركة`
-              );
-            }
-          }
+        if (settings.lastThirdAutoOpen) {
+          onOpenLastThirdModal?.();
         }
       }
     }
   }, [
-    isLastThirdActive,
-    nightThirds.isLastThirdNow,
-    nightThirds.isNightTime,
-    nightThirds.remainingSecondsToFajr,
-    nightThirds.formattedRemainingToFajr,
+    simulateLastThirdNight,
+    nightThirds.startTimeStr,
     todayDateKey,
     nextNightFajrStr,
-    notificationsMuted,
-    settings.lastThirdNightEnabled,
+    settings.lastThirdNightMode,
     settings.lastThirdAutoOpen,
     settings.lastThirdAutoOpenAdhkar,
-    settings.lastThirdFadeInAlarm,
-    settings.witrReminderEnabled,
-    settings.witrReminderMinutes,
-    settings.suhoorReminderEnabled,
-    settings.suhoorReminderMinutes,
     onNavigateToAdhkar,
+    onOpenLastThirdModal,
   ]);
 
   return (
     <div className="space-y-6">
-      {/* Last Third of the Night Sanctuary Modal */}
-      <LastThirdNightModal
-        isOpen={isLastThirdModalOpen}
-        onClose={() => setIsLastThirdModalOpen(false)}
-        nightInfo={nightThirds}
-        settings={settings}
-        onUpdateSettings={onUpdateSettings}
-        onNavigateToAdhkar={onNavigateToAdhkar}
-      />
 
       {/* Interactive Last Third Entry Qiyam Verse Toast (Al-Qatami & Alafasy) */}
       <LastThirdQiyamToast
@@ -1089,7 +993,7 @@ export const PrayerTimesCard: React.FC<PrayerTimesCardProps> = ({
         }}
         onOpenSanctuary={() => {
           setIsQiyamToastOpen(false);
-          setIsLastThirdModalOpen(true);
+          onOpenLastThirdModal?.();
         }}
         onClose={() => {
           adhanPlayer.stopQiyamRecitation();
@@ -1738,9 +1642,9 @@ export const PrayerTimesCard: React.FC<PrayerTimesCardProps> = ({
             {/* Compact Last Third of the Night & Witr Quick-Access Card below Bell button */}
             <button
               type="button"
-              onClick={() => setIsLastThirdModalOpen(true)}
-              className="group flex items-center justify-between gap-3 px-3.5 py-2.5 rounded-2xl bg-[#041814]/90 hover:bg-[#06261f] border border-[#e5b869]/40 hover:border-[#fbbf24]/70 transition-all text-right w-full lg:w-auto shadow-md"
-              title="فتح شاشة الثلث الأخير من الليل وتقسيم الليل وحاسبة قيام الليل"
+              onClick={() => onOpenLastThirdModal?.()}
+              className="group flex items-center justify-between gap-3 px-3.5 py-2.5 rounded-2xl bg-[#041814]/90 hover:bg-[#06261f] border border-[#e5b869]/40 hover:border-[#fbbf24]/70 transition-all text-right w-full lg:w-auto shadow-md cursor-pointer"
+              title="فتح شاشة الثلث الأخير من الليل وتقسيم الليل وضبط وقت البداية"
             >
               <div className="flex items-center gap-2.5 min-w-0">
                 <div className="w-8 h-8 rounded-xl bg-[#031713] border border-[#e5b869]/35 flex items-center justify-center shrink-0 text-[#fbbf24] group-hover:scale-105 transition-transform">
@@ -1750,7 +1654,7 @@ export const PrayerTimesCard: React.FC<PrayerTimesCardProps> = ({
                   <div className="flex items-center gap-1.5 text-[11px] font-bold text-[#fbbf24] whitespace-nowrap">
                     <span>الثلث الأخير</span>
                     <span className="text-[#e5b869]/70">❖</span>
-                    <span className="font-mono tabular-nums text-white">{nightThirds.astronomicalLastThirdStr}</span>
+                    <span className="font-mono tabular-nums text-white">{nightThirds.startTimeStr}</span>
                   </div>
                   <div className="flex items-center gap-1.5 text-[10px] text-slate-300 whitespace-nowrap mt-0.5">
                     <span>
@@ -1954,7 +1858,7 @@ export const PrayerTimesCard: React.FC<PrayerTimesCardProps> = ({
               </div>
 
               <h3 className="mt-2.5 font-extrabold text-lg sm:text-xl text-white tracking-tight">
-                الثلث الأخير من الليل • وقت السحر
+                الثلث الأخير من الليل · بداية {nightThirds.startTimeStr}
               </h3>
 
               <div className="h-px w-full max-w-md bg-gradient-to-l from-[#D4AF37]/35 via-[#D4AF37]/15 to-transparent my-2.5" />
@@ -1988,7 +1892,7 @@ export const PrayerTimesCard: React.FC<PrayerTimesCardProps> = ({
           <div className="relative z-10 flex flex-col sm:flex-row items-stretch gap-2.5">
             <button
               type="button"
-              onClick={() => setIsLastThirdModalOpen(true)}
+              onClick={() => onOpenLastThirdModal?.()}
               style={{
                 background: 'linear-gradient(135deg, #F3D06B 0%, #D4AF37 55%, #B89124 100%)',
               }}

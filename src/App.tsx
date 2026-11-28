@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { ShieldAlert, Sparkles, X } from 'lucide-react';
+import { ShieldAlert, X } from 'lucide-react';
 import { Navbar } from './components/Navbar';
 import { PrayerTimesCard } from './components/PrayerTimesCard';
 import { PrayerTracker } from './components/PrayerTracker';
@@ -21,10 +21,14 @@ import { WidgetStudioModal } from './components/WidgetStudioModal';
 import { SpiritualSplashOverlay } from './components/SpiritualSplashOverlay';
 import { PrayerWidgetPreview } from './components/PrayerWidgetPreview';
 import { PostPrayerTasbihModal } from './components/PostPrayerTasbihModal';
+import { ScheduledAdhkarModal, ScheduledAdhkarModalState } from './components/ScheduledAdhkarModal';
+import { LastThirdNightModal } from './components/LastThirdNightModal';
 import {
+  clearSchedulerFiredPrefix,
   createPrecisionClockTicker,
   evaluateDuePrayerEvents,
   hasSchedulerFired,
+  isAdhkarDueInWindow,
   isEventDueInWindow,
   markSchedulerFired,
   parsePrayerTimeEpoch,
@@ -446,7 +450,7 @@ export default function App() {
     lastThirdBeforeFajrMinutes: (() => {
       if (typeof window === 'undefined') return 30;
       const saved = Number(localStorage.getItem('last_third_before_fajr_minutes'));
-      return ([15, 30, 45, 60].includes(saved) ? saved : 30) as 15 | 30 | 45 | 60;
+      return !Number.isNaN(saved) && saved >= 5 && saved <= 240 ? Math.round(saved) : 30;
     })(),
     lastThirdNightCustomTime:
       (typeof window !== 'undefined' ? localStorage.getItem('last_third_night_custom_time') : '03:00') || '03:00',
@@ -482,7 +486,7 @@ export default function App() {
     suhoorReminderMinutes: (() => {
       if (typeof window === 'undefined') return 45;
       const saved = Number(localStorage.getItem('suhoor_reminder_minutes'));
-      return ([30, 45, 60].includes(saved) ? saved : 45) as 30 | 45 | 60;
+      return !Number.isNaN(saved) && saved >= 5 && saved <= 240 ? Math.round(saved) : 45;
     })(),
     meetingModeEnabled:
       typeof window !== 'undefined' && localStorage.getItem('meeting_mode_enabled') !== null
@@ -803,10 +807,9 @@ export default function App() {
     prayerNameAr: string;
   }>({ isOpen: false, prayerNameAr: 'العصر' });
 
-  const [scheduledAdhkarBanner, setScheduledAdhkarBanner] = useState<{
-    period: 'morning' | 'evening';
-    title: string;
-  } | null>(null);
+  const [scheduledAdhkarModal, setScheduledAdhkarModal] =
+    useState<ScheduledAdhkarModalState | null>(null);
+  const [isLastThirdModalOpen, setIsLastThirdModalOpen] = useState<boolean>(false);
   const [duhaSunriseBanner, setDuhaSunriseBanner] = useState<{
     title: string;
     subtitle: string;
@@ -831,10 +834,64 @@ export default function App() {
     };
   }, []);
 
+  const triggerScheduledAdhkarPopup = useCallback(
+    (period: 'morning' | 'evening', scheduledTime: string, options?: { isPreview?: boolean; quietSuppressed?: boolean }) => {
+      const isMorning = period === 'morning';
+      const quietSuppressed = Boolean(options?.quietSuppressed);
+      const isPreview = Boolean(options?.isPreview);
+      const shouldAutoPlay =
+        isPreview ||
+        (settings.adhkarAutoPlayAudio !== false && !settings.meetingModeEnabled && !quietSuppressed);
+
+      setScheduledAdhkarModal({
+        period,
+        scheduledTime,
+        isPreview,
+        autoplayBlocked: false,
+        quietMutedAutoPlay: !isPreview && (quietSuppressed || settings.meetingModeEnabled || settings.adhkarAutoPlayAudio === false),
+      });
+
+      if (shouldAutoPlay) {
+        const reciterId = resolveValidAdhkarReciterForPeriod(
+          isMorning
+            ? settings.morningAdhkarReciter || settings.adhkarReciter
+            : settings.eveningAdhkarReciter || settings.adhkarReciter,
+          period,
+          true
+        );
+        const label = isMorning ? 'أذكار الصباح المباركة' : 'أذكار المساء المباركة';
+        void adhanPlayer.playAdhkar(reciterId, label, period).then((outcome) => {
+          if (outcome === 'blocked') {
+            setScheduledAdhkarModal((prev) =>
+              prev && prev.period === period ? { ...prev, autoplayBlocked: true } : prev
+            );
+          }
+        });
+      }
+
+      if (!isPreview && settings.notificationsEnabled && !quietSuppressed) {
+        backgroundService.sendPrayerNotification(
+          isMorning ? 'حان وقت أذكار الصباح' : 'حان وقت أذكار المساء',
+          isMorning
+            ? 'ابدأ يومك بذكر الله وحصن نفسك بالأذكار المأثورة'
+            : 'احفظ نفسك وليلتك بذكر الله والأذكار المأثورة'
+        );
+      }
+    },
+    [
+      settings.adhkarAutoPlayAudio,
+      settings.adhkarReciter,
+      settings.eveningAdhkarReciter,
+      settings.meetingModeEnabled,
+      settings.morningAdhkarReciter,
+      settings.notificationsEnabled,
+    ]
+  );
+
   // Scheduled Morning/Evening Adhkar using precision ticker + catch-up window
   useEffect(() => {
     const checkAdhkarSchedule = (now: Date) => {
-      if (shouldSuppressGeneralNotification(loadQuietModeState(), now)) return;
+      const quietSuppressed = shouldSuppressGeneralNotification(loadQuietModeState(), now);
       const nowMs = now.getTime();
       const dateKey = toSchedulerDateKey(now);
 
@@ -844,24 +901,12 @@ export default function App() {
         if (
           morningEpoch !== null &&
           !hasSchedulerFired(trigKey) &&
-          isEventDueInWindow(nowMs, morningEpoch, appMountedAtRef.current)
+          isAdhkarDueInWindow(nowMs, morningEpoch, appMountedAtRef.current)
         ) {
           markSchedulerFired(trigKey);
-          if (settings.adhkarAutoPlayAudio !== false && !settings.meetingModeEnabled) {
-            const morningReciter = resolveValidAdhkarReciterForPeriod(
-              settings.morningAdhkarReciter || settings.adhkarReciter,
-              'morning',
-              true
-            );
-            adhanPlayer.playAdhkar(morningReciter, 'أذكار الصباح المباركة', 'morning');
-          }
-          if (settings.notificationsEnabled) {
-            backgroundService.sendPrayerNotification(
-              'حان وقت أذكار الصباح',
-              'ابدأ يومك بذكر الله وحصن نفسك بالأذكار المأثورة'
-            );
-          }
-          setScheduledAdhkarBanner({ period: 'morning', title: 'حان الآن وقت أذكار الصباح ☀️' });
+          triggerScheduledAdhkarPopup('morning', settings.morningAdhkarTime, {
+            quietSuppressed,
+          });
         }
       }
 
@@ -871,24 +916,12 @@ export default function App() {
         if (
           eveningEpoch !== null &&
           !hasSchedulerFired(trigKey) &&
-          isEventDueInWindow(nowMs, eveningEpoch, appMountedAtRef.current)
+          isAdhkarDueInWindow(nowMs, eveningEpoch, appMountedAtRef.current)
         ) {
           markSchedulerFired(trigKey);
-          if (settings.adhkarAutoPlayAudio !== false && !settings.meetingModeEnabled) {
-            const eveningReciter = resolveValidAdhkarReciterForPeriod(
-              settings.eveningAdhkarReciter || settings.adhkarReciter,
-              'evening',
-              true
-            );
-            adhanPlayer.playAdhkar(eveningReciter, 'أذكار المساء المباركة', 'evening');
-          }
-          if (settings.notificationsEnabled) {
-            backgroundService.sendPrayerNotification(
-              'حان وقت أذكار المساء',
-              'احفظ نفسك وليلتك بذكر الله والأذكار المأثورة'
-            );
-          }
-          setScheduledAdhkarBanner({ period: 'evening', title: 'حان الآن وقت أذكار المساء 🌙' });
+          triggerScheduledAdhkarPopup('evening', settings.eveningAdhkarTime, {
+            quietSuppressed,
+          });
         }
       }
     };
@@ -899,12 +932,7 @@ export default function App() {
     settings.eveningAdhkarEnabled,
     settings.morningAdhkarTime,
     settings.eveningAdhkarTime,
-    settings.adhkarReciter,
-    settings.morningAdhkarReciter,
-    settings.eveningAdhkarReciter,
-    settings.adhkarAutoPlayAudio,
-    settings.meetingModeEnabled,
-    settings.notificationsEnabled,
+    triggerScheduledAdhkarPopup,
   ]);
 
   // Scheduled Sunrise & Duha Prayer Reminders using precision ticker + catch-up window
@@ -1964,10 +1992,8 @@ export default function App() {
     settings.meetingModeEnabled,
   ]);
 
-  // Global Last Third of the Night monitor (works regardless of active tab)
+  // Global Last Third of the Night, Witr, and Suhoor monitor (works regardless of active tab)
   useEffect(() => {
-    if (settings.lastThirdNightEnabled === false) return;
-
     const checkGlobalLastThirdEntry = () => {
       const now = new Date();
       const nowMins = now.getHours() * 60 + now.getMinutes();
@@ -1990,73 +2016,152 @@ export default function App() {
         nextFajrStr = adjTomorrow.fajr;
       }
 
+      const activeMode = settings.lastThirdNightMode || 'astronomical';
       const nightThirds = calculateNightThirds(
         prayerTimes.maghrib,
         nextFajrStr,
         now,
-        settings.lastThirdNightMode || 'astronomical',
+        activeMode,
         settings.lastThirdNightCustomTime || '03:00',
         settings.lastThirdBeforeFajrMinutes || 30
       );
 
-      if (!nightThirds.isLastThirdNow) return;
+      const isQuietNow = shouldSuppressGeneralNotification(loadQuietModeState(), now);
       const nightCycleKey = `${now.toDateString()}-${nextFajrStr}`;
 
-      try {
-        if (localStorage.getItem('last_third_auto_triggered_night_key') === nightCycleKey) {
-          return;
+      // 1. Last Third of the Night Entry (custom/before_fajr/astronomical)
+      if (settings.lastThirdNightEnabled !== false && nightThirds.isLastThirdNow) {
+        const triggerKey = `${nightCycleKey}|${activeMode}|${nightThirds.startTimeStr}`;
+        let alreadyTriggered = false;
+        try {
+          alreadyTriggered =
+            localStorage.getItem('last_third_auto_triggered_night_key') === triggerKey;
+        } catch {
+          alreadyTriggered = false;
         }
-      } catch {
-        // ignore storage errors
+
+        if (!alreadyTriggered && !isQuietNow) {
+          try {
+            localStorage.setItem('last_third_auto_triggered_night_key', triggerKey);
+          } catch {
+            // ignore storage errors
+          }
+
+          const tonight = pickTonightQiyamSelection(nightCycleKey);
+          const reciterInfo = QIYAM_RECITERS[tonight.reciterId];
+
+          if (!settings.meetingModeEnabled) {
+            void adhanPlayer
+              .playQiyamRecitation(
+                buildQiyamVerseAudioUrlSets(tonight.verse, tonight.reciterId),
+                settings.volume ?? 0.85,
+                undefined,
+                tonight.verse.verse
+              )
+              .then((res) => {
+                if (res !== 'playing' && settings.lastThirdFadeInAlarm !== false) {
+                  adhanPlayer.playGentleFadeInAlarm();
+                }
+              });
+          }
+
+          if (settings.notificationsEnabled !== false) {
+            void backgroundService.sendLastThirdNotification({
+              verseText: tonight.verse.verse,
+              surah: tonight.verse.surah,
+              reciterNameAr: reciterInfo.nameAr,
+              fajrTime12: nextFajrStr,
+              remainingToFajr: nightThirds.formattedRemainingToFajr,
+            });
+          }
+
+          if (settings.lastThirdAutoOpenAdhkar) {
+            setActiveTab('adhkar');
+          }
+          if (settings.lastThirdAutoOpen) {
+            setIsLastThirdModalOpen(true);
+          }
+
+          window.dispatchEvent(
+            new CustomEvent('mihrab_global_last_third_entered', {
+              detail: {
+                nightCycleKey,
+                triggerKey,
+                verse: tonight.verse,
+                reciterId: tonight.reciterId,
+                startTimeStr: nightThirds.startTimeStr,
+              },
+            })
+          );
+        }
       }
 
-      if (shouldSuppressGeneralNotification(loadQuietModeState(), now)) {
-        return;
-      }
+      // 2. Independent Witr & Suhoor Alerts before Fajr
+      if (nightThirds.isNightTime && !isQuietNow) {
+        const remainingMinsToFajr = nightThirds.remainingSecondsToFajr / 60;
 
-      try {
-        localStorage.setItem('last_third_auto_triggered_night_key', nightCycleKey);
-      } catch {
-        // ignore storage errors
-      }
-
-      const tonight = pickTonightQiyamSelection(nightCycleKey);
-      const reciterInfo = QIYAM_RECITERS[tonight.reciterId];
-
-      if (!settings.meetingModeEnabled) {
-        void adhanPlayer
-          .playQiyamRecitation(
-            buildQiyamVerseAudioUrlSets(tonight.verse, tonight.reciterId),
-            settings.volume ?? 0.85,
-            undefined,
-            tonight.verse.verse
-          )
-          .then((res) => {
-            if (res !== 'playing' && settings.lastThirdFadeInAlarm !== false) {
+        if (settings.witrReminderEnabled !== false) {
+          const witrTarget = settings.witrReminderMinutes || 20;
+          const witrKey = `${nightCycleKey}|${witrTarget}`;
+          let witrSent = false;
+          try {
+            witrSent = localStorage.getItem('witr_alert_sent_night_key') === witrKey;
+          } catch {
+            witrSent = false;
+          }
+          if (
+            !witrSent &&
+            remainingMinsToFajr <= witrTarget &&
+            remainingMinsToFajr > witrTarget - 1
+          ) {
+            try {
+              localStorage.setItem('witr_alert_sent_night_key', witrKey);
+            } catch {
+              // ignore storage errors
+            }
+            if (!settings.meetingModeEnabled && settings.lastThirdFadeInAlarm !== false) {
               adhanPlayer.playGentleFadeInAlarm();
             }
-          });
-      }
+            if (settings.notificationsEnabled !== false) {
+              backgroundService.sendPrayerNotification(
+                'منبّه صلاة الوتر',
+                `متبقي ${witrTarget} دقيقة على أذان الفجر — اجعلوا آخر صلاتكم بالليل وتراً`
+              );
+            }
+          }
+        }
 
-      if (settings.notificationsEnabled !== false) {
-        void backgroundService.sendLastThirdNotification({
-          verseText: tonight.verse.verse,
-          surah: tonight.verse.surah,
-          reciterNameAr: reciterInfo.nameAr,
-          fajrTime12: nextFajrStr,
-          remainingToFajr: nightThirds.formattedRemainingToFajr,
-        });
+        if (settings.suhoorReminderEnabled === true) {
+          const suhoorTarget = settings.suhoorReminderMinutes || 45;
+          const suhoorKey = `${nightCycleKey}|${suhoorTarget}`;
+          let suhoorSent = false;
+          try {
+            suhoorSent = localStorage.getItem('suhoor_alert_sent_night_key') === suhoorKey;
+          } catch {
+            suhoorSent = false;
+          }
+          if (
+            !suhoorSent &&
+            remainingMinsToFajr <= suhoorTarget &&
+            remainingMinsToFajr > suhoorTarget - 1
+          ) {
+            try {
+              localStorage.setItem('suhoor_alert_sent_night_key', suhoorKey);
+            } catch {
+              // ignore storage errors
+            }
+            if (!settings.meetingModeEnabled && settings.lastThirdFadeInAlarm !== false) {
+              adhanPlayer.playGentleFadeInAlarm();
+            }
+            if (settings.notificationsEnabled !== false) {
+              backgroundService.sendPrayerNotification(
+                'منبّه السحور المبارك',
+                `متبقي ${suhoorTarget} دقيقة على أذان الفجر — تسحروا فإن في السحور بركة`
+              );
+            }
+          }
+        }
       }
-
-      window.dispatchEvent(
-        new CustomEvent('mihrab_global_last_third_entered', {
-          detail: {
-            nightCycleKey,
-            verse: tonight.verse,
-            reciterId: tonight.reciterId,
-          },
-        })
-      );
     };
 
     checkGlobalLastThirdEntry();
@@ -2079,7 +2184,13 @@ export default function App() {
     settings.lastThirdNightMode,
     settings.lastThirdNightCustomTime,
     settings.lastThirdBeforeFajrMinutes,
+    settings.lastThirdAutoOpen,
+    settings.lastThirdAutoOpenAdhkar,
     settings.lastThirdFadeInAlarm,
+    settings.witrReminderEnabled,
+    settings.witrReminderMinutes,
+    settings.suhoorReminderEnabled,
+    settings.suhoorReminderMinutes,
     settings.meetingModeEnabled,
     settings.notificationsEnabled,
     settings.volume,
@@ -2383,15 +2494,23 @@ export default function App() {
       }
       if (newSettings.morningAdhkarTime) {
         localStorage.setItem('morning_adhkar_time', newSettings.morningAdhkarTime);
+        clearSchedulerFiredPrefix(`${toSchedulerDateKey(new Date())}|morning_adhkar|`);
       }
       if (newSettings.eveningAdhkarTime) {
         localStorage.setItem('evening_adhkar_time', newSettings.eveningAdhkarTime);
+        clearSchedulerFiredPrefix(`${toSchedulerDateKey(new Date())}|evening_adhkar|`);
       }
       if (typeof newSettings.morningAdhkarEnabled === 'boolean') {
         localStorage.setItem('morning_adhkar_enabled', String(newSettings.morningAdhkarEnabled));
+        if (newSettings.morningAdhkarEnabled) {
+          clearSchedulerFiredPrefix(`${toSchedulerDateKey(new Date())}|morning_adhkar|`);
+        }
       }
       if (typeof newSettings.eveningAdhkarEnabled === 'boolean') {
         localStorage.setItem('evening_adhkar_enabled', String(newSettings.eveningAdhkarEnabled));
+        if (newSettings.eveningAdhkarEnabled) {
+          clearSchedulerFiredPrefix(`${toSchedulerDateKey(new Date())}|evening_adhkar|`);
+        }
       }
       if (typeof newSettings.adhkarAutoPlayAudio === 'boolean') {
         localStorage.setItem('adhkar_auto_play_audio', String(newSettings.adhkarAutoPlayAudio));
@@ -2423,6 +2542,15 @@ export default function App() {
       if (newSettings.lastThirdNightCustomTime) {
         localStorage.setItem('last_third_night_custom_time', newSettings.lastThirdNightCustomTime);
       }
+      if (
+        newSettings.lastThirdNightMode !== undefined ||
+        newSettings.lastThirdBeforeFajrMinutes !== undefined ||
+        newSettings.lastThirdNightCustomTime !== undefined ||
+        newSettings.lastThirdNightEnabled === true
+      ) {
+        localStorage.removeItem('last_third_auto_triggered_night_key');
+        window.dispatchEvent(new CustomEvent('mihrab_last_third_schedule_updated'));
+      }
       if (newSettings.lastThirdNightTheme) {
         localStorage.setItem('last_third_night_theme', newSettings.lastThirdNightTheme);
       }
@@ -2441,11 +2569,23 @@ export default function App() {
       if (newSettings.witrReminderMinutes) {
         localStorage.setItem('witr_reminder_minutes', String(newSettings.witrReminderMinutes));
       }
+      if (
+        newSettings.witrReminderMinutes !== undefined ||
+        newSettings.witrReminderEnabled === true
+      ) {
+        localStorage.removeItem('witr_alert_sent_night_key');
+      }
       if (typeof newSettings.suhoorReminderEnabled === 'boolean') {
         localStorage.setItem('suhoor_reminder_enabled', String(newSettings.suhoorReminderEnabled));
       }
       if (newSettings.suhoorReminderMinutes) {
         localStorage.setItem('suhoor_reminder_minutes', String(newSettings.suhoorReminderMinutes));
+      }
+      if (
+        newSettings.suhoorReminderMinutes !== undefined ||
+        newSettings.suhoorReminderEnabled === true
+      ) {
+        localStorage.removeItem('suhoor_alert_sent_night_key');
       }
       if (typeof newSettings.meetingModeEnabled === 'boolean') {
         localStorage.setItem('meeting_mode_enabled', String(newSettings.meetingModeEnabled));
@@ -3078,53 +3218,8 @@ export default function App() {
                 handleOpenFullScreenAdhanModal(prayerKey, prayerNameAr, false)
               }
               isGlobalFullScreenAdhanOpen={fullScreenAdhanState.isOpen}
+              onOpenLastThirdModal={() => setIsLastThirdModalOpen(true)}
             />
-          )}
-
-          {scheduledAdhkarBanner && (
-            <div
-              dir="rtl"
-              className="mb-6 rounded-3xl border-2 border-[#fbbf24]/80 bg-gradient-to-r from-[#072b21] via-[#05221b] to-[#031410] p-4 sm:p-5 shadow-[0_12px_36px_rgba(0,0,0,0.5),0_0_28px_rgba(251,191,36,0.22)] flex flex-col sm:flex-row items-center justify-between gap-4 text-right animate-in fade-in duration-300"
-            >
-              <div className="flex items-center gap-3">
-                <div className="w-11 h-11 rounded-2xl bg-[#031713] border border-[#fbbf24]/60 flex items-center justify-center text-[#fbbf24] shrink-0">
-                  <Sparkles className="w-5 h-5 animate-pulse" />
-                </div>
-                <div className="space-y-0.5">
-                  <div className="text-xs font-bold text-[#fbbf24]">
-                    ❖ تنبيه أذكار التوقيت المحدد ❖
-                  </div>
-                  <h4 className="font-bold text-base sm:text-lg font-amiri text-white">
-                    {scheduledAdhkarBanner.title}
-                  </h4>
-                  <p className="text-xs text-slate-300">
-                    {settings.adhkarAutoPlayAudio !== false
-                      ? `تم تشغيل تلاوة الأذكار تلقائياً في الوقت المحدد في الإعدادات (${scheduledAdhkarBanner.period === 'morning' ? settings.morningAdhkarTime : settings.eveningAdhkarTime})`
-                      : `حان الموعد المحدد في الإعدادات (${scheduledAdhkarBanner.period === 'morning' ? settings.morningAdhkarTime : settings.eveningAdhkarTime})`}
-                  </p>
-                </div>
-              </div>
-
-              <div className="flex items-center gap-2 shrink-0">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setActiveTab('adhkar');
-                    setScheduledAdhkarBanner(null);
-                  }}
-                  className="px-4 py-2.5 rounded-xl bg-gradient-to-r from-[#fbbf24] to-[#d97706] text-slate-950 font-black text-xs transition-all shadow-md hover:brightness-105 whitespace-nowrap"
-                >
-                  فتح تبويب الأذكار
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setScheduledAdhkarBanner(null)}
-                  className="w-10 h-10 rounded-xl bg-[#031713] border border-[#e5b869]/35 text-slate-300 hover:text-white flex items-center justify-center"
-                >
-                  <X className="w-4 h-4" />
-                </button>
-              </div>
-            </div>
           )}
 
           {duhaSunriseBanner && (
@@ -3244,7 +3339,70 @@ export default function App() {
             setIsSettingsOpen(false);
             handleOpenFullScreenAdhanModal(undefined, undefined, true);
           }}
+          onOpenScheduledAdhkarModal={(period) => {
+            const targetTime =
+              period === 'morning'
+                ? settings.morningAdhkarTime || '06:00'
+                : settings.eveningAdhkarTime || '17:00';
+            triggerScheduledAdhkarPopup(period, targetTime, { isPreview: true });
+          }}
         />
+
+        {/* Global Scheduled Morning/Evening Adhkar Centered Popup Modal */}
+        <ScheduledAdhkarModal
+          modalState={scheduledAdhkarModal}
+          settings={settings}
+          onClose={() => {
+            adhanPlayer.stop();
+            setScheduledAdhkarModal(null);
+          }}
+          onOpenFullAdhkarTab={() => {
+            adhanPlayer.stop();
+            setScheduledAdhkarModal(null);
+            setIsSettingsOpen(false);
+            setActiveTab('adhkar');
+          }}
+        />
+
+        {/* Global Last Third of the Night Sanctuary Modal */}
+        {isLastThirdModalOpen && (() => {
+          const now = new Date();
+          const nowMins = now.getHours() * 60 + now.getMinutes();
+          const [fH, fM] = (prayerTimes.fajr || '05:00').split(':').map(Number);
+          const todayFajrMins = (fH || 0) * 60 + (fM || 0);
+          let nextFajrStr = prayerTimes.fajr;
+          if (nowMins >= todayFajrMins) {
+            const tomorrow = new Date(now);
+            tomorrow.setDate(tomorrow.getDate() + 1);
+            const rawTomorrow = calculatePrayerTimes(
+              tomorrow,
+              currentLocation.lat,
+              currentLocation.lng,
+              currentLocation.timezone,
+              settings.calculationMethod,
+              settings.asrMethod
+            );
+            nextFajrStr = applyPrayerTimeOffsets(rawTomorrow, settings.prayerOffsets).fajr;
+          }
+          const nightInfo = calculateNightThirds(
+            prayerTimes.maghrib,
+            nextFajrStr,
+            now,
+            settings.lastThirdNightMode || 'astronomical',
+            settings.lastThirdNightCustomTime || '03:00',
+            settings.lastThirdBeforeFajrMinutes || 30
+          );
+          return (
+            <LastThirdNightModal
+              isOpen={true}
+              onClose={() => setIsLastThirdModalOpen(false)}
+              nightInfo={nightInfo}
+              settings={settings}
+              onUpdateSettings={handleUpdateSettings}
+              onNavigateToAdhkar={() => setActiveTab('adhkar')}
+            />
+          );
+        })()}
 
         {/* Mosque Backgrounds & Clarity Modal */}
         <BackgroundPickerModal

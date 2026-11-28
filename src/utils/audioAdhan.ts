@@ -877,6 +877,7 @@ class AdhanPlayerManager {
   private qiyamChunkIndex: number = 0;
   private qiyamFallbackText: string = '';
   private qiyamOnEndedCallback: (() => void) | null = null;
+  private autoplayBlocked: boolean = false;
 
   constructor() {
     if (typeof window !== 'undefined') {
@@ -1152,6 +1153,55 @@ class AdhanPlayerManager {
     return this.lastError;
   }
 
+  public isAutoplayBlocked(): boolean {
+    return this.autoplayBlocked;
+  }
+
+  public pauseCurrentAudio(): void {
+    if (typeof window !== 'undefined' && 'speechSynthesis' in window && window.speechSynthesis.speaking) {
+      window.speechSynthesis.cancel();
+    }
+    if (this.audio && !this.audio.paused) {
+      this.audio.pause();
+      this.setState('paused', this.activeType);
+    }
+  }
+
+  public async resumeCurrentAudio(): Promise<'playing' | 'blocked' | 'error'> {
+    if (!this.audio || !this.audio.src || this.audio.src.startsWith('data:audio/wav')) {
+      return 'error';
+    }
+    try {
+      this.audio.muted = this.isMutedState;
+      this.audio.volume = this.isMutedState ? 0 : 0.92;
+      const playPromise = this.audio.play();
+      if (playPromise !== undefined) {
+        await playPromise;
+      }
+      this.autoplayBlocked = false;
+      this.isUnlocked = true;
+      this.setState('playing', this.activeType);
+      return 'playing';
+    } catch (err: unknown) {
+      const errName = err instanceof Error ? err.name : '';
+      if (errName === 'NotAllowedError') {
+        this.autoplayBlocked = true;
+        this.setState('paused', this.activeType);
+        return 'blocked';
+      }
+      return 'error';
+    }
+  }
+
+  public seekCurrentAudio(ratio: number): void {
+    if (!this.audio || !Number.isFinite(this.audio.duration) || this.audio.duration <= 0) return;
+    const clamped = Math.max(0, Math.min(1, ratio));
+    this.audio.currentTime = clamped * this.audio.duration;
+    this.currentTime = this.audio.currentTime;
+    this.duration = this.audio.duration;
+    this.notifyProgress(this.currentTime, this.duration, clamped * 100);
+  }
+
   // Play real MP3 Adhan with automatic fallback
   public async playAdhan(
     reciterId: string = 'makkah',
@@ -1235,11 +1285,12 @@ class AdhanPlayerManager {
     reciterId: string = 'alafasy_adhkar',
     sampleText?: string,
     period: 'morning' | 'evening' | 'general' = 'general'
-  ): Promise<void> {
+  ): Promise<'playing' | 'blocked' | 'fallback'> {
     const resolvedPeriod: AdhkarPeriod = period === 'evening' ? 'evening' : 'morning';
     const validId = resolveValidAdhkarReciterForPeriod(reciterId, resolvedPeriod, true);
     const source = ADHKAR_SOURCES[validId] || ADHKAR_SOURCES.alafasy_adhkar;
     this.audioPlayNonce++;
+    this.autoplayBlocked = false;
     this.activeType = 'adhkar';
     this.currentReciter = source.id;
     this.lastError = null;
@@ -1259,7 +1310,7 @@ class AdhanPlayerManager {
           : sampleText ||
             'أذكار الصباح: أصبحنا وأصبح الملك لله، والحمد لله، لا إله إلا الله وحده لا شريك له، له الملك وله الحمد وهو على كل شيء قدير. اللهم إني أسألك خير ما في هذا اليوم وخير ما بعده';
       this.speakTextWithSpeechSynthesis(adhkarText, 'adhkar');
-      return;
+      return 'fallback';
     }
 
     this.currentReciterUrls = [...periodUrls];
@@ -1269,10 +1320,11 @@ class AdhanPlayerManager {
       this.initAudioElement();
     }
     if (this.audio) {
-      this.audio.volume = 0.92;
+      this.audio.muted = this.isMutedState;
+      this.audio.volume = this.isMutedState ? 0 : 0.92;
     }
 
-    await this.tryPlayCurrentUrl();
+    return this.tryPlayCurrentUrl();
   }
 
   // Play Individual Short Dhikr MP3 by Real Sheikh (with multi-sheikh/mirror fallback)
@@ -1841,11 +1893,11 @@ class AdhanPlayerManager {
     }
   }
 
-  private async tryPlayCurrentUrl() {
+  private async tryPlayCurrentUrl(): Promise<'playing' | 'blocked' | 'fallback'> {
     const nonce = this.audioPlayNonce;
     if (!this.audio || this.currentUrlIndex >= this.currentReciterUrls.length) {
       this.fallbackToSynthesizer();
-      return;
+      return 'fallback';
     }
 
     const rawUrl = this.currentReciterUrls[this.currentUrlIndex];
@@ -1855,7 +1907,7 @@ class AdhanPlayerManager {
       const targetUrl = await resolvePlayableAudioUrl(rawUrl, {
         skipAutoCache: this.skipNextAutoCache,
       });
-      if (!this.audio || nonce !== this.audioPlayNonce) return;
+      if (!this.audio || nonce !== this.audioPlayNonce) return 'fallback';
       this.audio.pause();
       this.audio.src = targetUrl;
       this.audio.load();
@@ -1863,20 +1915,24 @@ class AdhanPlayerManager {
       const playPromise = this.audio.play();
       if (playPromise !== undefined) {
         await playPromise;
-        if (nonce !== this.audioPlayNonce) return;
+        if (nonce !== this.audioPlayNonce) return 'fallback';
+        this.autoplayBlocked = false;
         this.setState('playing', this.activeType);
         this.isUnlocked = true;
       }
+      return 'playing';
     } catch (err: unknown) {
-      if (nonce !== this.audioPlayNonce) return;
+      if (nonce !== this.audioPlayNonce) return 'fallback';
       const errName = err instanceof Error ? err.name : '';
       if (errName === 'NotAllowedError') {
+        this.autoplayBlocked = true;
         this.setState('paused', this.activeType);
-        return;
+        return 'blocked';
       }
       const errorMsg = err instanceof Error ? err.message : String(err);
       console.warn(`Failed loading audio url [${rawUrl}]:`, errorMsg);
       this.handleUrlFailure(errorMsg);
+      return 'fallback';
     }
   }
 
@@ -2149,6 +2205,7 @@ class AdhanPlayerManager {
         await this.qiyamAudio.play();
         if (nonce !== this.qiyamPlayNonce) return 'error';
         this.isUnlocked = true;
+        this.autoplayBlocked = false;
         this.setState('playing', 'qiyam_verse');
         return 'playing';
       } catch (err: unknown) {
@@ -2163,6 +2220,7 @@ class AdhanPlayerManager {
     }
 
     if (sawBlocked) {
+      this.autoplayBlocked = true;
       this.setState('paused', 'qiyam_verse');
       return 'blocked';
     }
@@ -2266,11 +2324,16 @@ class AdhanPlayerManager {
     try {
       await this.qiyamAudio.play();
       this.isUnlocked = true;
+      this.autoplayBlocked = false;
       this.setState('playing', 'qiyam_verse');
       return 'playing';
     } catch (err: unknown) {
       const errName = err instanceof Error ? err.name : '';
-      return errName === 'NotAllowedError' ? 'blocked' : 'error';
+      if (errName === 'NotAllowedError') {
+        this.autoplayBlocked = true;
+        return 'blocked';
+      }
+      return 'error';
     }
   }
 
@@ -2292,6 +2355,7 @@ class AdhanPlayerManager {
     this.preAdhanPlayNonce++;
     this.iqamaPlayNonce++;
     this.qiyamPlayNonce++;
+    this.autoplayBlocked = false;
     this.qiyamOnEndedCallback = null;
     this.suppressNextAutoDua = false;
     if (this.autoDuaTimeoutId !== null) {

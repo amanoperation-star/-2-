@@ -240,7 +240,11 @@ export function calculateNightThirds(
   let startMinsTotal = astronomicalLastThirdMins;
 
   if (mode === 'before_fajr') {
-    startMinsTotal = fajrMins - Math.max(5, beforeFajrMinutes || 30);
+    const clampedBeforeFajr = Math.min(
+      Math.max(5, Math.round(beforeFajrMinutes || 30)),
+      Math.max(5, totalNightMinutes - 5)
+    );
+    startMinsTotal = fajrMins - clampedBeforeFajr;
   } else if (mode === 'custom' && customTimeStr) {
     const [cH, cM] = customTimeStr.split(':').map(Number);
     if (!isNaN(cH) && !isNaN(cM)) {

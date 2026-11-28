@@ -77,6 +77,24 @@ export function markSchedulerFired(dedupKey: string): void {
   }
 }
 
+export function clearSchedulerFiredPrefix(prefix: string): void {
+  const map = loadFiredMap();
+  let changed = false;
+  for (const key of Object.keys(map)) {
+    if (key.startsWith(prefix)) {
+      delete map[key];
+      changed = true;
+    }
+  }
+  if (changed && typeof window !== 'undefined') {
+    try {
+      localStorage.setItem(FIRED_STORAGE_KEY, JSON.stringify(map));
+    } catch {
+      // ignore storage quota issues
+    }
+  }
+}
+
 export function parsePrayerTimeEpoch(
   baseDate: Date,
   hhmm: string,
@@ -100,6 +118,18 @@ export function isEventDueInWindow(
   // (or 15s on cold initial startup so opening app late doesn't blast an old Adhan).
   const isWarmSession = nowMs - appMountedAtMs > 5000;
   const maxCatchupMs = isWarmSession ? 120_000 : 15_000;
+  return nowMs >= targetMs - 250 && nowMs - targetMs <= maxCatchupMs;
+}
+
+export function isAdhkarDueInWindow(
+  nowMs: number,
+  targetMs: number,
+  appMountedAtMs: number
+): boolean {
+  // Morning/Evening Adhkar is a gentle popup + recitation, so give a wider catch-up window:
+  // 3 minutes on cold open and 10 minutes when already open/resumed from background tab.
+  const isWarmSession = nowMs - appMountedAtMs > 5000;
+  const maxCatchupMs = isWarmSession ? 10 * 60_000 : 3 * 60_000;
   return nowMs >= targetMs - 250 && nowMs - targetMs <= maxCatchupMs;
 }
 
