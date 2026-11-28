@@ -16,7 +16,7 @@
         android:visibility="gone" />
 
     <!-- Delicate Inner Gold Arch Hairline Frame -->
-    <View
+    <FrameLayout
         android:id="@+id/widget_arch_inner_frame"
         android:layout_width="match_parent"
         android:layout_height="match_parent"
@@ -502,7 +502,7 @@
         </LinearLayout>
 
         <!-- Flexible Spacer to anchor bottom action bar -->
-        <View
+        <FrameLayout
             android:layout_width="match_parent"
             android:layout_height="0dp"
             android:layout_weight="1" />
