@@ -17,7 +17,7 @@ import {
   RefreshCw,
 } from 'lucide-react';
 import { PrayerTimeData, CityLocation, UserSettings, PrayerName } from '../types';
-import { adhanPlayer, AudioPlayerState } from '../utils/audioAdhan';
+import { adhanPlayer, AudioPlayerState, resolvePrayerReciter } from '../utils/audioAdhan';
 import { backgroundService } from '../utils/backgroundService';
 
 export type UnifiedDisplayMode = 'standby' | 'mosque';
@@ -295,7 +295,14 @@ export const AmbientStandByModal: React.FC<AmbientStandByModalProps> = ({
         adhanPlayer.toggleMute();
         setIsAudioMuted(false);
       }
-      adhanPlayer.playAdhan(settings.adhanReciter);
+      const targetPrayerKey: Exclude<PrayerName, 'sunrise'> =
+        nextKey === 'sunrise' ? 'dhuhr' : nextKey;
+      const resolvedReciter = resolvePrayerReciter(settings, targetPrayerKey);
+      adhanPlayer.playAdhan(
+        resolvedReciter,
+        targetPrayerKey,
+        targetPrayerKey === 'fajr' && settings.fajrBoostVolume
+      );
     }
   };
 

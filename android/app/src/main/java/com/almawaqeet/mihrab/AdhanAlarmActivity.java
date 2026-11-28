@@ -44,6 +44,8 @@ public class AdhanAlarmActivity extends Activity {
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
         setIntent(intent);
+        autoDismissHandler.removeCallbacks(autoDismissRunnable);
+        autoDismissHandler.postDelayed(autoDismissRunnable, 8 * 60 * 1000L);
         bindIntentData(intent);
     }
 

@@ -4,13 +4,19 @@ import {
   ALL_RUQYAH_DUA_LOCAL_FILES,
   RUQYAH_CONTINUOUS_TRACK_IDS,
 } from './ruqyahData';
-import { isNativeCapacitorApp } from './nativeAndroidBridge';
+import {
+  cacheNativeAudioFile,
+  isNativeAndroidApp,
+  isNativeCapacitorApp,
+  removeNativeAudioFile,
+} from './nativeAndroidBridge';
 
 export const OFFLINE_AUDIO_CACHE_NAME = 'almawaqeet-offline-audio-v1';
 
 export const BUNDLED_APK_CORE_AUDIO: string[] = [
   '/audio/adhan-makkah.mp3',
   '/audio/adhan-madinah.mp3',
+  '/audio/adhan-mansour-salmi.mp3',
   '/audio/adhan-fajr-makkah.mp3',
   '/audio/adhan-fajr-madinah.mp3',
   '/audio/dua-shaarawy.mp3',
@@ -395,12 +401,26 @@ export async function getAudioSourcesCacheMap(
 
 export async function downloadAudioUrlsForOffline(urls: string[]): Promise<boolean> {
   if (typeof window === 'undefined' || !('caches' in window)) return false;
+  const localAsset = urls.find((u) => u.startsWith('/audio/'));
+  const remoteUrls = urls.filter((u) => u.startsWith('http://') || u.startsWith('https://'));
+
+  let webCached = false;
   for (const url of urls) {
     const ok = await cacheAudioUrl(url);
     if (ok) {
-      window.dispatchEvent(new CustomEvent('offline_audio_cache_updated'));
-      return true;
+      webCached = true;
+      break;
     }
+  }
+
+  let nativeCached = false;
+  if (isNativeAndroidApp() && localAsset && remoteUrls.length > 0) {
+    nativeCached = await cacheNativeAudioFile(localAsset, remoteUrls);
+  }
+
+  if (webCached || nativeCached) {
+    window.dispatchEvent(new CustomEvent('offline_audio_cache_updated'));
+    return true;
   }
   return false;
 }
@@ -415,6 +435,9 @@ export async function removeAudioUrlsFromOffline(urls: string[]): Promise<void> 
       if (blob) {
         URL.revokeObjectURL(blob);
         blobUrlMemoryCache.delete(url);
+      }
+      if (isNativeAndroidApp() && url.startsWith('/audio/')) {
+        await removeNativeAudioFile(url);
       }
     }
     window.dispatchEvent(new CustomEvent('offline_audio_cache_updated'));

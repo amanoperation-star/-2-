@@ -14,7 +14,7 @@ import {
   Timer,
 } from 'lucide-react';
 import { PrayerTimeData, CityLocation, UserSettings, PrayerName } from '../types';
-import { adhanPlayer, AudioPlayerState } from '../utils/audioAdhan';
+import { adhanPlayer, AudioPlayerState, resolvePrayerReciter } from '../utils/audioAdhan';
 import { backgroundService } from '../utils/backgroundService';
 
 interface TvModeProps {
@@ -115,7 +115,7 @@ export const TvMode: React.FC<TvModeProps> = ({
     if (playerState === 'playing') {
       adhanPlayer.stop();
     } else {
-      adhanPlayer.playAdhan(settings.adhanReciter);
+      adhanPlayer.playAdhan(resolvePrayerReciter(settings, 'dhuhr'), 'dhuhr');
     }
   };
 

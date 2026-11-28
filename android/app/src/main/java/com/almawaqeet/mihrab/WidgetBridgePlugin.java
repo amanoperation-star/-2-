@@ -10,6 +10,7 @@ import android.net.Uri;
 import android.os.Build;
 import android.os.PowerManager;
 import android.provider.Settings;
+import com.getcapacitor.JSArray;
 import com.getcapacitor.JSObject;
 import com.getcapacitor.PermissionState;
 import com.getcapacitor.Plugin;
@@ -18,6 +19,16 @@ import com.getcapacitor.PluginMethod;
 import com.getcapacitor.annotation.CapacitorPlugin;
 import com.getcapacitor.annotation.Permission;
 import com.getcapacitor.annotation.PermissionCallback;
+import java.io.BufferedInputStream;
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.InputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 @CapacitorPlugin(
     name = "WidgetBridge",
@@ -29,10 +40,29 @@ import com.getcapacitor.annotation.PermissionCallback;
     }
 )
 public class WidgetBridgePlugin extends Plugin {
+    private static final ExecutorService AUDIO_CACHE_EXECUTOR = Executors.newSingleThreadExecutor();
     private static volatile String pendingShortcutRoute = null;
     private static volatile String pendingAdhanPrayerKey = null;
     private static volatile String pendingAdhanPrayerName = null;
     private static volatile String pendingPeriodicReminderId = null;
+
+    public static File getCachedAudioFile(Context context, String rawAssetPath) {
+        if (context == null || rawAssetPath == null) return null;
+        String clean = rawAssetPath.trim();
+        if (clean.isEmpty() || clean.startsWith("http://") || clean.startsWith("https://")) {
+            return null;
+        }
+        while (clean.startsWith("/")) {
+            clean = clean.substring(1);
+        }
+        if (clean.startsWith("public/")) {
+            clean = clean.substring("public/".length());
+        }
+        if (clean.isEmpty()) return null;
+        String safeName = clean.replaceAll("[^a-zA-Z0-9._-]", "_");
+        File cacheDir = new File(context.getFilesDir(), "mihrab_audio_cache");
+        return new File(cacheDir, safeName);
+    }
 
     public static void setPendingShortcutRoute(String route) {
         if (route != null && !route.trim().isEmpty()) {
@@ -489,6 +519,125 @@ public class WidgetBridgePlugin extends Plugin {
         pendingAdhanPrayerKey = null;
         pendingAdhanPrayerName = null;
         pendingPeriodicReminderId = null;
+        call.resolve(res);
+    }
+
+    @PluginMethod
+    public void cacheNativeAudio(PluginCall call) {
+        final Context context = getContext().getApplicationContext();
+        final String assetPath = call.getString("assetPath", "");
+        final JSArray urlsArr = call.getArray("urls");
+        final File targetFile = getCachedAudioFile(context, assetPath);
+        if (targetFile == null || urlsArr == null || urlsArr.length() == 0) {
+            JSObject res = new JSObject();
+            res.put("cached", false);
+            call.resolve(res);
+            return;
+        }
+        if (targetFile.exists() && targetFile.length() > 8192L) {
+            JSObject res = new JSObject();
+            res.put("cached", true);
+            res.put("alreadyExists", true);
+            call.resolve(res);
+            return;
+        }
+        final List<String> candidateUrls = new ArrayList<>();
+        for (int i = 0; i < urlsArr.length(); i++) {
+            String u = urlsArr.optString(i, "");
+            if (u != null && (u.startsWith("http://") || u.startsWith("https://"))) {
+                candidateUrls.add(u);
+            }
+        }
+        if (candidateUrls.isEmpty()) {
+            JSObject res = new JSObject();
+            res.put("cached", false);
+            call.resolve(res);
+            return;
+        }
+
+        AUDIO_CACHE_EXECUTOR.execute(() -> {
+            boolean success = false;
+            File parentDir = targetFile.getParentFile();
+            if (parentDir != null && !parentDir.exists()) {
+                parentDir.mkdirs();
+            }
+            for (String urlStr : candidateUrls) {
+                HttpURLConnection conn = null;
+                File tmpFile = new File(parentDir, targetFile.getName() + ".tmp");
+                try {
+                    URL url = new URL(urlStr);
+                    conn = (HttpURLConnection) url.openConnection();
+                    conn.setConnectTimeout(15000);
+                    conn.setReadTimeout(20000);
+                    conn.setInstanceFollowRedirects(true);
+                    conn.setRequestProperty("User-Agent", "AlMawaqeet-Android/1.0");
+                    int code = conn.getResponseCode();
+                    if (code < 200 || code >= 300) {
+                        continue;
+                    }
+                    String contentType = conn.getContentType();
+                    if (
+                        contentType != null
+                            && (contentType.toLowerCase().contains("text/html")
+                                || contentType.toLowerCase().contains("application/xhtml"))
+                    ) {
+                        continue;
+                    }
+                    try (
+                        InputStream in = new BufferedInputStream(conn.getInputStream());
+                        FileOutputStream out = new FileOutputStream(tmpFile)
+                    ) {
+                        byte[] buf = new byte[8192];
+                        int read;
+                        long total = 0L;
+                        boolean looksLikeHtml = false;
+                        while ((read = in.read(buf)) != -1) {
+                            if (total == 0L && read > 0) {
+                                String head = new String(buf, 0, Math.min(read, 64)).trim().toLowerCase();
+                                if (head.startsWith("<!doctype") || head.startsWith("<html")) {
+                                    looksLikeHtml = true;
+                                    break;
+                                }
+                            }
+                            out.write(buf, 0, read);
+                            total += read;
+                        }
+                        out.flush();
+                        if (!looksLikeHtml && total > 8192L) {
+                            if (targetFile.exists()) {
+                                targetFile.delete();
+                            }
+                            if (tmpFile.renameTo(targetFile)) {
+                                success = true;
+                                break;
+                            }
+                        }
+                    }
+                } catch (Exception ignored) {
+                    // try next candidate URL
+                } finally {
+                    if (!success && tmpFile.exists()) {
+                        tmpFile.delete();
+                    }
+                    if (conn != null) {
+                        conn.disconnect();
+                    }
+                }
+            }
+            JSObject res = new JSObject();
+            res.put("cached", success);
+            call.resolve(res);
+        });
+    }
+
+    @PluginMethod
+    public void removeNativeAudio(PluginCall call) {
+        Context context = getContext().getApplicationContext();
+        String assetPath = call.getString("assetPath", "");
+        File targetFile = getCachedAudioFile(context, assetPath);
+        boolean removed = targetFile != null && targetFile.exists() && targetFile.delete();
+        JSObject res = new JSObject();
+        res.put("removed", removed);
         call.resolve(res);
     }
 }

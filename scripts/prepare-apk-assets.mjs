@@ -10,6 +10,7 @@ const apkDistDir = path.join(rootDir, 'dist-apk');
 const ESSENTIAL_APK_AUDIO_FILES = new Set([
   'adhan-makkah.mp3',
   'adhan-madinah.mp3',
+  'adhan-mansour-salmi.mp3',
   'adhan-fajr-makkah.mp3',
   'adhan-fajr-madinah.mp3',
   'dua-shaarawy.mp3',

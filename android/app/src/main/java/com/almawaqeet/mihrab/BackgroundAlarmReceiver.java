@@ -1,6 +1,8 @@
 package com.almawaqeet.mihrab;
 
+import android.app.ActivityOptions;
 import android.app.KeyguardManager;
+import android.app.PendingIntent;
 import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
@@ -223,7 +225,12 @@ public class BackgroundAlarmReceiver extends BroadcastReceiver {
                 BackgroundReminderScheduler.scheduleAll(context);
                 return;
             }
-            statePrefs.edit().putString(KEY_LAST_ADHAN_FIRED_KEY, dedupeKey).apply();
+            SharedPreferences.Editor editor = statePrefs.edit()
+                .putString(KEY_LAST_ADHAN_FIRED_KEY, dedupeKey);
+            if (targetEpochMs > 0L) {
+                editor.putLong(BackgroundReminderScheduler.KEY_LAST_ADHAN_TARGET_MS, targetEpochMs);
+            }
+            editor.commit();
         }
 
         boolean notificationsEnabled = true;
@@ -236,6 +243,13 @@ public class BackgroundAlarmReceiver extends BroadcastReceiver {
         String fajrAsset = "/audio/adhan-fajr-makkah.mp3";
         String duaAsset = "/audio/dua-shaarawy.mp3";
         String reciterNameAr = "";
+
+        String[] adhanRemoteUrls = new String[0];
+        String[] fajrRemoteUrls = new String[0];
+        String[] duaRemoteUrls = new String[0];
+        String[] perPrayerRemoteUrls = null;
+        String perPrayerAsset = "";
+        String perPrayerNameAr = "";
 
         if (root != null) {
             JSONObject notifSettings = root.optJSONObject("notificationSettings");
@@ -252,11 +266,24 @@ public class BackgroundAlarmReceiver extends BroadcastReceiver {
                 adhanAsset = audio.optString("adhanAssetUrl", adhanAsset);
                 fajrAsset = audio.optString("fajrAdhanAssetUrl", fajrAsset);
                 duaAsset = audio.optString("duaAssetUrl", duaAsset);
+                adhanRemoteUrls = jsonArrayToStringArray(audio.optJSONArray("adhanRemoteUrls"));
+                fajrRemoteUrls = jsonArrayToStringArray(audio.optJSONArray("fajrAdhanRemoteUrls"));
+                duaRemoteUrls = jsonArrayToStringArray(audio.optJSONArray("duaRemoteUrls"));
                 reciterNameAr = "fajr".equals(prayerKey)
                     ? audio.optString("fajrAdhanReciterNameAr", "")
                     : audio.optString("adhanReciterNameAr", "");
+
+                JSONObject prayerReciters = audio.optJSONObject("prayerReciters");
+                JSONObject prayerReciterObj = prayerReciters != null ? prayerReciters.optJSONObject(prayerKey) : null;
+                if (prayerReciterObj != null) {
+                    perPrayerAsset = prayerReciterObj.optString("assetUrl", "");
+                    perPrayerNameAr = prayerReciterObj.optString("nameAr", "");
+                    perPrayerRemoteUrls = jsonArrayToStringArray(prayerReciterObj.optJSONArray("remoteUrls"));
+                }
             }
         }
+
+        String effectiveReciterNameAr = !perPrayerNameAr.isEmpty() ? perPrayerNameAr : reciterNameAr;
 
         if (!isTest) {
             boolean quietSuppressed = isQuietModeSuppressingPrayer(root, prayerKey, System.currentTimeMillis());
@@ -268,8 +295,10 @@ public class BackgroundAlarmReceiver extends BroadcastReceiver {
             }
         }
 
-        // If user is actively viewing Mihrab right now (not locked/closed), hand off to React FullScreenAdhanModal
-        if (!isTest && MainActivity.isAppInForeground) {
+        boolean screenOffOrLocked = isScreenOffOrLocked(context);
+
+        // If user is actively viewing Mihrab with screen unlocked right now, hand off to React FullScreenAdhanModal
+        if (!isTest && MainActivity.isAppInForeground && !screenOffOrLocked) {
             if (adhanBannerEnabled) {
                 PrayerNotificationHelper.showAdhanFullScreenNotification(
                     context,
@@ -277,7 +306,7 @@ public class BackgroundAlarmReceiver extends BroadcastReceiver {
                     prayerNameAr,
                     prayerTime12,
                     cityNameAr,
-                    meetingMode ? "وضع الاجتماع نشط (تنبيه صامت)" : reciterNameAr,
+                    meetingMode ? "وضع الاجتماع نشط (تنبيه صامت)" : effectiveReciterNameAr,
                     mosqueTheme,
                     false,
                     false
@@ -305,29 +334,26 @@ public class BackgroundAlarmReceiver extends BroadcastReceiver {
             );
         } else {
             boolean isFajr = "fajr".equals(prayerKey);
-            String chosenAsset = isFajr ? fajrAsset : adhanAsset;
+            String chosenAsset = !perPrayerAsset.isEmpty()
+                ? perPrayerAsset
+                : (isFajr ? fajrAsset : adhanAsset);
+            String[] chosenRemoteUrls = (perPrayerRemoteUrls != null && perPrayerRemoteUrls.length > 0)
+                ? perPrayerRemoteUrls
+                : (isFajr ? fajrRemoteUrls : adhanRemoteUrls);
             String fallbackAsset = isFajr ? "/audio/adhan-fajr-makkah.mp3" : "/audio/adhan-makkah.mp3";
             float effectiveVol = (isFajr && fajrBoost) ? 1.0f : volume;
 
-            Intent serviceIntent = new Intent(context, MihrabAudioService.class);
-            serviceIntent.setAction(MihrabAudioService.ACTION_PLAY_ADHAN);
-            serviceIntent.putExtra("prayer_key", prayerKey);
-            serviceIntent.putExtra("prayer_name", isTest ? ("معاينة " + prayerNameAr) : prayerNameAr);
-            serviceIntent.putExtra("prayer_time12", prayerTime12);
-            serviceIntent.putExtra("city_name", cityNameAr);
-            serviceIntent.putExtra("reciter_name", reciterNameAr);
-            serviceIntent.putExtra("mosque_theme", mosqueTheme);
-            serviceIntent.putExtra("asset_path", chosenAsset);
-            serviceIntent.putExtra("fallback_asset_path", fallbackAsset);
-            serviceIntent.putExtra("dua_asset_path", duaAsset);
-            serviceIntent.putExtra("auto_dua", autoDua);
-            serviceIntent.putExtra("volume", effectiveVol);
-            serviceIntent.putExtra("use_fullscreen_intent", true);
+            String resolvedAdhanTitleName = isTest ? ("معاينة " + prayerNameAr) : prayerNameAr;
+            reciterNameAr = effectiveReciterNameAr;
 
-            try {
-                ContextCompat.startForegroundService(context, serviceIntent);
-            } catch (Exception ignored) {
-                triggerGentleVibration(context);
+            if (screenOffOrLocked) {
+                wakeScreenBrieflyIfOff(context);
+            }
+
+            // Post high-priority notification immediately so fullScreenIntent & heads-up trigger at t=0ms
+            // even on OEMs (ColorOS/MIUI/OneUI) where Service.startForeground suppresses fullScreenIntent.
+            boolean postedEarlyNotif = false;
+            if ((notificationsEnabled || isTest) && PrayerNotificationHelper.hasNotificationPermission(context)) {
                 PrayerNotificationHelper.showAdhanFullScreenNotification(
                     context,
                     prayerKey,
@@ -339,27 +365,57 @@ public class BackgroundAlarmReceiver extends BroadcastReceiver {
                     true,
                     isTest
                 );
+                postedEarlyNotif = true;
             }
 
-            // If testing directly or overlay permission allows background activity start, bring AdhanAlarmActivity forward
-            if (isTest || WidgetBridgePlugin.canDrawOverlays(context)) {
-                try {
-                    Intent fullIntent = new Intent(context, AdhanAlarmActivity.class);
-                    fullIntent.putExtra("prayer_key", prayerKey);
-                    fullIntent.putExtra("prayer_name", isTest ? ("معاينة " + prayerNameAr) : prayerNameAr);
-                    fullIntent.putExtra("prayer_time12", prayerTime12);
-                    fullIntent.putExtra("city_name", cityNameAr);
-                    fullIntent.putExtra("reciter_name", reciterNameAr);
-                    fullIntent.putExtra("mosque_theme", mosqueTheme);
-                    fullIntent.addFlags(
-                        Intent.FLAG_ACTIVITY_NEW_TASK
-                            | Intent.FLAG_ACTIVITY_SINGLE_TOP
-                            | Intent.FLAG_ACTIVITY_CLEAR_TOP
+            Intent serviceIntent = new Intent(context, MihrabAudioService.class);
+            serviceIntent.setAction(MihrabAudioService.ACTION_PLAY_ADHAN);
+            serviceIntent.putExtra("prayer_key", prayerKey);
+            serviceIntent.putExtra("prayer_name", resolvedAdhanTitleName);
+            serviceIntent.putExtra("prayer_time12", prayerTime12);
+            serviceIntent.putExtra("city_name", cityNameAr);
+            serviceIntent.putExtra("reciter_name", reciterNameAr);
+            serviceIntent.putExtra("mosque_theme", mosqueTheme);
+            serviceIntent.putExtra("asset_path", chosenAsset);
+            serviceIntent.putExtra("remote_urls", chosenRemoteUrls);
+            serviceIntent.putExtra("fallback_asset_path", fallbackAsset);
+            serviceIntent.putExtra("dua_asset_path", duaAsset);
+            serviceIntent.putExtra("dua_remote_urls", duaRemoteUrls);
+            serviceIntent.putExtra("auto_dua", autoDua);
+            serviceIntent.putExtra("volume", effectiveVol);
+            serviceIntent.putExtra("use_fullscreen_intent", true);
+            serviceIntent.putExtra("already_notified", postedEarlyNotif);
+
+            try {
+                ContextCompat.startForegroundService(context, serviceIntent);
+            } catch (Exception ignored) {
+                triggerGentleVibration(context);
+                if (!postedEarlyNotif) {
+                    PrayerNotificationHelper.showAdhanFullScreenNotification(
+                        context,
+                        prayerKey,
+                        prayerNameAr,
+                        prayerTime12,
+                        cityNameAr,
+                        reciterNameAr,
+                        mosqueTheme,
+                        true,
+                        isTest
                     );
-                    context.startActivity(fullIntent);
-                } catch (Exception ignored) {
-                    // fullScreenIntent / heads-up notification will still present it cleanly
                 }
+            }
+
+            // Bring AdhanAlarmActivity forward when testing, overlay permission is granted, or screen is off/locked
+            if (isTest || WidgetBridgePlugin.canDrawOverlays(context) || screenOffOrLocked) {
+                launchAdhanAlarmActivityCompat(
+                    context,
+                    prayerKey,
+                    resolvedAdhanTitleName,
+                    prayerTime12,
+                    cityNameAr,
+                    reciterNameAr,
+                    mosqueTheme
+                );
             }
         }
 
@@ -1103,6 +1159,93 @@ public class BackgroundAlarmReceiver extends BroadcastReceiver {
         return resolveRotatingPreset(context, voiceMode, SALAWAT_PRESETS, KEY_SALAWAT_ROTATE_IDX);
     }
 
+    private static boolean isScreenOffOrLocked(Context context) {
+        try {
+            PowerManager pm = (PowerManager) context.getSystemService(Context.POWER_SERVICE);
+            if (pm != null && !pm.isInteractive()) {
+                return true;
+            }
+            KeyguardManager km = (KeyguardManager) context.getSystemService(Context.KEYGUARD_SERVICE);
+            if (km != null && km.isKeyguardLocked()) {
+                return true;
+            }
+        } catch (Exception ignored) {
+            // ignore
+        }
+        return false;
+    }
+
+    @SuppressWarnings("deprecation")
+    private static void wakeScreenBrieflyIfOff(Context context) {
+        try {
+            PowerManager pm = (PowerManager) context.getSystemService(Context.POWER_SERVICE);
+            if (pm != null && !pm.isInteractive()) {
+                PowerManager.WakeLock screenWl = pm.newWakeLock(
+                    PowerManager.SCREEN_BRIGHT_WAKE_LOCK
+                        | PowerManager.ACQUIRE_CAUSES_WAKEUP
+                        | PowerManager.ON_AFTER_RELEASE,
+                    "mihrab:adhan_screen_wake"
+                );
+                screenWl.setReferenceCounted(false);
+                screenWl.acquire(6_000L);
+            }
+        } catch (Exception ignored) {
+            // ignore
+        }
+    }
+
+    private static void launchAdhanAlarmActivityCompat(
+        Context context,
+        String prayerKey,
+        String prayerNameAr,
+        String prayerTime12,
+        String cityNameAr,
+        String reciterNameAr,
+        String mosqueTheme
+    ) {
+        try {
+            PendingIntent fullPi = PrayerNotificationHelper.buildAdhanFullScreenPendingIntent(
+                context,
+                prayerKey,
+                prayerNameAr,
+                prayerTime12,
+                cityNameAr,
+                reciterNameAr,
+                mosqueTheme
+            );
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                android.os.Bundle options = ActivityOptions.makeBasic()
+                    .setPendingIntentBackgroundActivityStartMode(
+                        ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED
+                    )
+                    .toBundle();
+                fullPi.send(context, 0, null, null, null, null, options);
+            } else {
+                fullPi.send();
+            }
+            return;
+        } catch (Exception ignored) {
+            // Fallback to direct startActivity
+        }
+        try {
+            Intent fullIntent = new Intent(context, AdhanAlarmActivity.class);
+            fullIntent.putExtra("prayer_key", prayerKey);
+            fullIntent.putExtra("prayer_name", prayerNameAr);
+            fullIntent.putExtra("prayer_time12", prayerTime12);
+            fullIntent.putExtra("city_name", cityNameAr);
+            fullIntent.putExtra("reciter_name", reciterNameAr);
+            fullIntent.putExtra("mosque_theme", mosqueTheme);
+            fullIntent.addFlags(
+                Intent.FLAG_ACTIVITY_NEW_TASK
+                    | Intent.FLAG_ACTIVITY_SINGLE_TOP
+                    | Intent.FLAG_ACTIVITY_CLEAR_TOP
+            );
+            context.startActivity(fullIntent);
+        } catch (Exception ignored) {
+            // fullScreenIntent / heads-up notification will still present it cleanly
+        }
+    }
+
     private static void acquireBroadcastHandoffWakeLock(Context context) {
         try {
             PowerManager pm = (PowerManager) context.getSystemService(Context.POWER_SERVICE);
@@ -1146,5 +1289,17 @@ public class BackgroundAlarmReceiver extends BroadcastReceiver {
             this.formulaAr = formulaAr;
             this.assetPath = assetPath;
         }
+    }
+
+    private static String[] jsonArrayToStringArray(JSONArray arr) {
+        if (arr == null || arr.length() == 0) return new String[0];
+        List<String> list = new ArrayList<>();
+        for (int i = 0; i < arr.length(); i++) {
+            String item = arr.optString(i, "");
+            if (item != null && !item.trim().isEmpty()) {
+                list.add(item.trim());
+            }
+        }
+        return list.toArray(new String[0]);
     }
 }

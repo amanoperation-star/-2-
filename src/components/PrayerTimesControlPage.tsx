@@ -140,6 +140,43 @@ export const PrayerTimesControlPage: React.FC<PrayerTimesControlPageProps> = ({
     isha: Number(settings.prayerOffsets?.isha) || 0,
   }));
 
+  // Keep local drafts synced if settings change from another tab/screen
+  useEffect(() => {
+    setDraftAdhanEnabled({
+      fajr: settings.prayerAdhanEnabled?.fajr ?? true,
+      dhuhr: settings.prayerAdhanEnabled?.dhuhr ?? true,
+      asr: settings.prayerAdhanEnabled?.asr ?? true,
+      maghrib: settings.prayerAdhanEnabled?.maghrib ?? true,
+      isha: settings.prayerAdhanEnabled?.isha ?? true,
+    });
+    setDraftFajrSheikh(
+      settings.prayerReciters?.fajr || settings.fajrAdhanReciter || defaultFajrSheikhId
+    );
+    setDraftRegularSheikh(settings.adhanReciter || defaultRegularSheikhId);
+    setDraftPrayerSheikhs({
+      fajr: settings.prayerReciters?.fajr || settings.fajrAdhanReciter || defaultFajrSheikhId,
+      dhuhr: settings.prayerReciters?.dhuhr || settings.adhanReciter || defaultRegularSheikhId,
+      asr: settings.prayerReciters?.asr || settings.adhanReciter || defaultRegularSheikhId,
+      maghrib: settings.prayerReciters?.maghrib || settings.adhanReciter || defaultRegularSheikhId,
+      isha: settings.prayerReciters?.isha || settings.adhanReciter || defaultRegularSheikhId,
+    });
+    setDraftOffsets({
+      fajr: Number(settings.prayerOffsets?.fajr) || 0,
+      dhuhr: Number(settings.prayerOffsets?.dhuhr) || 0,
+      asr: Number(settings.prayerOffsets?.asr) || 0,
+      maghrib: Number(settings.prayerOffsets?.maghrib) || 0,
+      isha: Number(settings.prayerOffsets?.isha) || 0,
+    });
+  }, [
+    settings.prayerAdhanEnabled,
+    settings.prayerReciters,
+    settings.fajrAdhanReciter,
+    settings.adhanReciter,
+    settings.prayerOffsets,
+    defaultFajrSheikhId,
+    defaultRegularSheikhId,
+  ]);
+
   // Audio preview state
   const [playerState, setPlayerState] = useState<AudioPlayerState>('idle');
   const [previewingKey, setPreviewingKey] = useState<string | null>(null);
@@ -199,6 +236,17 @@ export const PrayerTimesControlPage: React.FC<PrayerTimesControlPageProps> = ({
   const handleSelectFajrSheikh = (sheikhId: string) => {
     setDraftFajrSheikh(sheikhId);
     setDraftPrayerSheikhs((prev) => ({ ...prev, fajr: sheikhId }));
+  };
+
+  const handleSelectRegularSheikh = (sheikhId: string) => {
+    setDraftRegularSheikh(sheikhId);
+    setDraftPrayerSheikhs((prev) => ({
+      ...prev,
+      dhuhr: sheikhId,
+      asr: sheikhId,
+      maghrib: sheikhId,
+      isha: sheikhId,
+    }));
   };
 
   const handleApplyRegularSheikhToAll = () => {
@@ -459,7 +507,7 @@ export const PrayerTimesControlPage: React.FC<PrayerTimesControlPageProps> = ({
               <select
                 id="regular-master-sheikh"
                 value={draftRegularSheikh}
-                onChange={(e) => setDraftRegularSheikh(e.target.value)}
+                onChange={(e) => handleSelectRegularSheikh(e.target.value)}
                 className="flex-1 min-w-0 min-h-[42px] px-2.5 py-2 rounded-xl bg-[#071E17] border border-[#CFA632]/40 text-xs text-slate-100 focus:outline-none focus:border-[#F6D884]"
               >
                 {renderSheikhOptions(sheikhsRegistry.regular)}

@@ -16,6 +16,7 @@ import android.os.Looper;
 import android.os.PowerManager;
 import androidx.core.app.NotificationManagerCompat;
 import androidx.core.app.ServiceCompat;
+import java.io.File;
 
 public class MihrabAudioService extends Service {
     public static final String ACTION_PLAY_ADHAN = "com.almawaqeet.mihrab.SERVICE_PLAY_ADHAN";
@@ -37,6 +38,7 @@ public class MihrabAudioService extends Service {
     private String currentMosqueTheme = "auto";
     private boolean autoDuaAfterAdhan = false;
     private String pendingDuaAssetPath = "";
+    private String[] pendingDuaRemoteUrls = null;
     private float currentVolume = 1.0f;
 
     @Override
@@ -76,7 +78,7 @@ public class MihrabAudioService extends Service {
             currentCityNameAr = cityNameAr != null ? cityNameAr : "مواقيت الصلاة";
             currentMosqueTheme = mosqueTheme != null ? mosqueTheme : "auto";
 
-            PrayerNotificationHelper.cancelAdhanNotification(this);
+            boolean alreadyNotified = intent.getBooleanExtra("already_notified", false);
             Notification notification = PrayerNotificationHelper.buildAdhanForegroundNotification(
                 this,
                 currentPrayerKey,
@@ -85,19 +87,22 @@ public class MihrabAudioService extends Service {
                 currentCityNameAr,
                 reciterNameAr != null ? reciterNameAr : "",
                 currentMosqueTheme,
-                useFullScreen
+                useFullScreen,
+                alreadyNotified
             );
             promoteForeground(PrayerNotificationHelper.ADHAN_ALERT_NOTIFICATION_ID, notification);
 
             String primaryAsset = intent.getStringExtra("asset_path");
+            String[] remoteUrls = intent.getStringArrayExtra("remote_urls");
             String fallbackAsset = intent.getStringExtra("fallback_asset_path");
             pendingDuaAssetPath = intent.getStringExtra("dua_asset_path");
+            pendingDuaRemoteUrls = intent.getStringArrayExtra("dua_remote_urls");
             autoDuaAfterAdhan = intent.getBooleanExtra("auto_dua", false);
             currentVolume = Math.max(0.15f, Math.min(1.0f, intent.getFloatExtra("volume", 1.0f)));
 
             acquireTimedWakeLock(7 * 60 * 1000L);
             scheduleSafetyStop(7 * 60 * 1000L, false);
-            playAssetWithFallback(primaryAsset, fallbackAsset, AudioAttributes.USAGE_ALARM, true);
+            playAssetWithFallback(primaryAsset, remoteUrls, fallbackAsset, AudioAttributes.USAGE_ALARM, true);
             return START_NOT_STICKY;
         }
 
@@ -237,13 +242,30 @@ public class MihrabAudioService extends Service {
             try {
                 startForeground(notificationId, notification);
             } catch (Exception ignored) {
-                // ignore
+                try {
+                    if (PrayerNotificationHelper.hasNotificationPermission(this)) {
+                        NotificationManagerCompat.from(this).notify(notificationId, notification);
+                    }
+                } catch (Exception ignoredNotif) {
+                    // ignore
+                }
+                stopSelf();
             }
         }
     }
 
     private void playAssetWithFallback(
         String primaryUrlOrPath,
+        String fallbackAssetPath,
+        int usage,
+        boolean allowAutoDuaOnComplete
+    ) {
+        playAssetWithFallback(primaryUrlOrPath, null, fallbackAssetPath, usage, allowAutoDuaOnComplete);
+    }
+
+    private void playAssetWithFallback(
+        String primaryUrlOrPath,
+        String[] remoteUrls,
         String fallbackAssetPath,
         int usage,
         boolean allowAutoDuaOnComplete
@@ -256,11 +278,27 @@ public class MihrabAudioService extends Service {
             normalizedFallback = "public/audio/adhan-makkah.mp3";
         }
 
+        // 1. Check native downloaded/cached Sheikh audio file in internal storage
+        File cachedFile = WidgetBridgePlugin.getCachedAudioFile(this, primaryUrlOrPath);
+        if (cachedFile != null && cachedFile.exists() && cachedFile.length() > 8192L) {
+            if (tryStartLocalFile(cachedFile.getAbsolutePath(), usage, allowAutoDuaOnComplete, null)) {
+                return;
+            }
+        }
+
+        // 2. Check bundled APK asset inside assets/public/audio/
         if (tryStartLocalAsset(normalizedPrimary, usage, allowAutoDuaOnComplete, null)) {
             return;
         }
 
-        // Fall back to guaranteed bundled offline MP3
+        // 3. Stream from verified remote Sheikh URLs if unbundled & not yet cached
+        if (remoteUrls != null && remoteUrls.length > 0) {
+            if (tryStartRemoteUrlChain(remoteUrls, 0, normalizedFallback, usage, allowAutoDuaOnComplete)) {
+                return;
+            }
+        }
+
+        // 4. Fall back to guaranteed bundled offline MP3
         if (!tryStartLocalAsset(normalizedFallback, usage, allowAutoDuaOnComplete, null)) {
             stopSelfCleanly(false);
         }
@@ -300,6 +338,173 @@ public class MihrabAudioService extends Service {
         }
     }
 
+    private void attachCompletionBehavior(
+        MediaPlayer player,
+        int expectedToken,
+        boolean allowAutoDuaOnComplete,
+        Runnable onCustomComplete
+    ) {
+        player.setOnCompletionListener(mp -> {
+            if (expectedToken != activePlaybackToken) {
+                return;
+            }
+            if (onCustomComplete != null) {
+                onCustomComplete.run();
+            } else if (
+                allowAutoDuaOnComplete
+                    && "adhan".equals(currentMode)
+                    && autoDuaAfterAdhan
+            ) {
+                autoDuaAfterAdhan = false;
+                final String rawDuaPath = pendingDuaAssetPath;
+                final String[] rawDuaRemotes = pendingDuaRemoteUrls;
+                pendingDuaAssetPath = "";
+                pendingDuaRemoteUrls = null;
+                mainHandler.postDelayed(() -> {
+                    if (expectedToken != activePlaybackToken) {
+                        return;
+                    }
+                    startDuaAfterAdhanPlayback(rawDuaPath, rawDuaRemotes);
+                }, 350L);
+            } else {
+                stopSelfCleanly(false);
+            }
+        });
+    }
+
+    private boolean tryStartLocalFile(
+        String filePath,
+        int usage,
+        boolean allowAutoDuaOnComplete,
+        Runnable onCustomComplete
+    ) {
+        if (filePath == null || filePath.isEmpty()) return false;
+        final int expectedToken = activePlaybackToken;
+        try {
+            MediaPlayer player = new MediaPlayer();
+            player.setAudioAttributes(
+                new AudioAttributes.Builder()
+                    .setUsage(usage)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                    .build()
+            );
+            player.setVolume(currentVolume, currentVolume);
+            player.setDataSource(filePath);
+            attachCompletionBehavior(player, expectedToken, allowAutoDuaOnComplete, onCustomComplete);
+            player.setOnErrorListener((mp, what, extra) -> {
+                if (expectedToken == activePlaybackToken) {
+                    stopSelfCleanly(false);
+                }
+                return true;
+            });
+            player.prepare();
+            requestShortAudioFocus();
+            player.start();
+            mediaPlayer = player;
+            return true;
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    private boolean tryStartRemoteUrlChain(
+        String[] remoteUrls,
+        int index,
+        String normalizedFallback,
+        int usage,
+        boolean allowAutoDuaOnComplete
+    ) {
+        if (remoteUrls == null || index >= remoteUrls.length) {
+            return false;
+        }
+        final int expectedToken = activePlaybackToken;
+        for (int i = index; i < remoteUrls.length; i++) {
+            final int currentIdx = i;
+            String rawUrl = remoteUrls[currentIdx];
+            if (rawUrl == null) continue;
+            String cleanUrl = rawUrl.trim();
+            if (!cleanUrl.startsWith("http://") && !cleanUrl.startsWith("https://")) continue;
+
+            MediaPlayer player = null;
+            try {
+                releaseMediaPlayer();
+                player = new MediaPlayer();
+                player.setAudioAttributes(
+                    new AudioAttributes.Builder()
+                        .setUsage(usage)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                        .build()
+                );
+                player.setVolume(currentVolume, currentVolume);
+                player.setDataSource(cleanUrl);
+                attachCompletionBehavior(player, expectedToken, allowAutoDuaOnComplete, null);
+
+                final boolean[] preparedOrAdvanced = new boolean[] { false };
+                final Runnable advanceToNext = () -> {
+                    if (preparedOrAdvanced[0] || expectedToken != activePlaybackToken) {
+                        return;
+                    }
+                    preparedOrAdvanced[0] = true;
+                    if (
+                        !tryStartRemoteUrlChain(
+                            remoteUrls,
+                            currentIdx + 1,
+                            normalizedFallback,
+                            usage,
+                            allowAutoDuaOnComplete
+                        )
+                    ) {
+                        if (!tryStartLocalAsset(normalizedFallback, usage, allowAutoDuaOnComplete, null)) {
+                            stopSelfCleanly(false);
+                        }
+                    }
+                };
+
+                final Runnable timeoutGuard = () -> advanceToNext.run();
+                mainHandler.postDelayed(timeoutGuard, 9000L);
+
+                player.setOnPreparedListener(mp -> {
+                    mainHandler.removeCallbacks(timeoutGuard);
+                    if (expectedToken != activePlaybackToken || preparedOrAdvanced[0]) {
+                        try {
+                            mp.release();
+                        } catch (Exception ignored) {
+                            // ignore
+                        }
+                        return;
+                    }
+                    preparedOrAdvanced[0] = true;
+                    requestShortAudioFocus();
+                    mp.start();
+                });
+
+                player.setOnErrorListener((mp, what, extra) -> {
+                    mainHandler.removeCallbacks(timeoutGuard);
+                    if (!preparedOrAdvanced[0]) {
+                        mainHandler.post(advanceToNext);
+                    } else if (expectedToken == activePlaybackToken) {
+                        stopSelfCleanly(false);
+                    }
+                    return true;
+                });
+
+                mediaPlayer = player;
+                player.prepareAsync();
+                return true;
+            } catch (Exception ignored) {
+                if (player != null && player != mediaPlayer) {
+                    try {
+                        player.release();
+                    } catch (Exception ignoredRelease) {
+                        // ignore
+                    }
+                }
+                mediaPlayer = null;
+            }
+        }
+        return false;
+    }
+
     private boolean tryStartLocalAsset(
         String assetRelativePath,
         int usage,
@@ -323,30 +528,7 @@ public class MihrabAudioService extends Service {
             afd.close();
             afd = null;
 
-            player.setOnCompletionListener(mp -> {
-                if (expectedToken != activePlaybackToken) {
-                    return;
-                }
-                if (onCustomComplete != null) {
-                    onCustomComplete.run();
-                } else if (
-                    allowAutoDuaOnComplete
-                        && "adhan".equals(currentMode)
-                        && autoDuaAfterAdhan
-                ) {
-                    autoDuaAfterAdhan = false;
-                    final String rawDuaPath = pendingDuaAssetPath;
-                    pendingDuaAssetPath = "";
-                    mainHandler.postDelayed(() -> {
-                        if (expectedToken != activePlaybackToken) {
-                            return;
-                        }
-                        startDuaAfterAdhanPlayback(rawDuaPath);
-                    }, 350L);
-                } else {
-                    stopSelfCleanly(false);
-                }
-            });
+            attachCompletionBehavior(player, expectedToken, allowAutoDuaOnComplete, onCustomComplete);
 
             player.setOnErrorListener((mp, what, extra) -> {
                 if (expectedToken == activePlaybackToken) {
@@ -372,7 +554,7 @@ public class MihrabAudioService extends Service {
         }
     }
 
-    private void startDuaAfterAdhanPlayback(String rawDuaPath) {
+    private void startDuaAfterAdhanPlayback(String rawDuaPath, String[] duaRemoteUrls) {
         currentMode = "dua";
         acquireTimedWakeLock(4 * 60 * 1000L);
         scheduleSafetyStop(4 * 60 * 1000L, false);
@@ -403,7 +585,7 @@ public class MihrabAudioService extends Service {
             ? "public/audio/dua-after-adhan.mp3"
             : "public/audio/dua-shaarawy.mp3";
 
-        playAssetWithFallback(normalizedDua, fallbackDua, AudioAttributes.USAGE_ALARM, false);
+        playAssetWithFallback(normalizedDua, duaRemoteUrls, fallbackDua, AudioAttributes.USAGE_ALARM, false);
     }
 
     private String normalizePublicAssetPath(String rawPath) {

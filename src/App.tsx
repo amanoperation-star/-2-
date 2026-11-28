@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { Sparkles, X } from 'lucide-react';
+import { ShieldAlert, Sparkles, X } from 'lucide-react';
 import { Navbar } from './components/Navbar';
 import { PrayerTimesCard } from './components/PrayerTimesCard';
 import { PrayerTracker } from './components/PrayerTracker';
@@ -66,12 +66,18 @@ import {
 } from './utils/periodicQuietHours';
 import { useTvRemoteNavigation } from './hooks/useTvRemoteNavigation';
 import {
+  NativeBackgroundReliabilityStatus,
   consumeNativeLaunchAction,
+  getNativeBackgroundReliabilityStatus,
   getNativeNotificationPermission,
   getNativeWidgetInteractiveState,
   isLikelyAndroidTvDevice,
   isNativeAndroidApp,
+  requestNativeExactAlarmPermission,
+  requestNativeFullScreenIntentPermission,
+  requestNativeIgnoreBatteryOptimizations,
   requestNativeNotificationPermission,
+  requestNativeOverlayPermission,
   subscribeNativeBackButton,
   subscribeNativeResume,
 } from './utils/nativeAndroidBridge';
@@ -97,7 +103,7 @@ import {
   loadSunnahRawatibState,
   togglePrayerSunnahCompleted,
 } from './utils/sunnahRawatibData';
-import { CityLocation, UserSettings, PrayerTimeData, AppThemeId, PrayerName } from './types';
+import { CityLocation, UserSettings, PrayerTimeData, AppThemeId, PrayerName, CalculationMethodId } from './types';
 import {
   CITIES,
   applyPrayerTimeOffsets,
@@ -118,6 +124,8 @@ import {
   shouldSuppressPrayerAudioOrAlert,
 } from './utils/quietModeData';
 import {
+  ADHAN_SOURCES,
+  FAJR_ADHAN_SOURCES,
   adhanPlayer,
   getDuaSource,
   resolveValidAdhkarReciterForPeriod,
@@ -192,18 +200,66 @@ export default function App() {
     }
     return true;
   });
-  const [currentLocation, setCurrentLocation] = useState<CityLocation>(CITIES[0]); // Default Cairo
+  const [currentLocation, setCurrentLocation] = useState<CityLocation>(() => {
+    if (typeof window === 'undefined') return CITIES[0];
+    const savedCityId = localStorage.getItem('mihrab_city_id');
+    return (savedCityId && CITIES.find((c) => c.id === savedCityId)) || CITIES[0];
+  });
   const [settings, setSettings] = useState<UserSettings>({
-    cityId: 'cairo',
-    calculationMethod: 'egypt',
-    asrMethod: 'standard',
+    cityId: (() => {
+      if (typeof window === 'undefined') return 'cairo';
+      const saved = localStorage.getItem('mihrab_city_id');
+      return saved && CITIES.some((c) => c.id === saved) ? saved : 'cairo';
+    })(),
+    calculationMethod: (() => {
+      if (typeof window === 'undefined') return 'egypt';
+      const saved = localStorage.getItem('mihrab_calculation_method');
+      const valid: CalculationMethodId[] = [
+        'egypt',
+        'umm_alqura',
+        'mwl',
+        'isna',
+        'turkey',
+        'karachi',
+        'dubai',
+        'qatar',
+        'kuwait',
+      ];
+      return saved && valid.includes(saved as CalculationMethodId)
+        ? (saved as CalculationMethodId)
+        : 'egypt';
+    })(),
+    asrMethod: (() => {
+      if (typeof window === 'undefined') return 'standard';
+      return localStorage.getItem('mihrab_asr_method') === 'hanafi' ? 'hanafi' : 'standard';
+    })(),
     highLatitudeRule: 'none',
     hijriAdjustment: 0,
-    adhanReciter: 'makkah',
-    fajrAdhanReciter: 'fajr_makkah',
-    fajrBoostVolume: true,
-    volume: 80,
-    notificationsEnabled: true,
+    adhanReciter: (() => {
+      if (typeof window === 'undefined') return 'makkah';
+      const saved = localStorage.getItem('mihrab_adhan_reciter');
+      return saved && ADHAN_SOURCES[saved] ? saved : 'makkah';
+    })(),
+    fajrAdhanReciter: (() => {
+      if (typeof window === 'undefined') return 'fajr_makkah';
+      const saved = localStorage.getItem('mihrab_fajr_adhan_reciter');
+      if (saved && FAJR_ADHAN_SOURCES[saved]) return saved;
+      if (saved && FAJR_ADHAN_SOURCES[`fajr_${saved}`]) return `fajr_${saved}`;
+      return 'fajr_makkah';
+    })(),
+    fajrBoostVolume:
+      typeof window !== 'undefined' && localStorage.getItem('mihrab_fajr_boost_volume') !== null
+        ? localStorage.getItem('mihrab_fajr_boost_volume') === 'true'
+        : true,
+    volume: (() => {
+      if (typeof window === 'undefined') return 80;
+      const saved = Number(localStorage.getItem('mihrab_audio_volume'));
+      return Number.isFinite(saved) && saved >= 0 && saved <= 100 ? saved : 80;
+    })(),
+    notificationsEnabled:
+      typeof window !== 'undefined' && localStorage.getItem('mihrab_notifications_enabled') !== null
+        ? localStorage.getItem('mihrab_notifications_enabled') === 'true'
+        : true,
     theme: loadSavedTheme(),
     autoLocation: false,
     activeBackgroundId: 'makkah_day',
@@ -1506,6 +1562,28 @@ export default function App() {
     return () => window.clearTimeout(timer);
   }, [settings.notificationsEnabled, prayerTimes, currentLocation, settings, widgetConfig]);
 
+  const [nativeReliabilityStatus, setNativeReliabilityStatus] =
+    useState<NativeBackgroundReliabilityStatus | null>(null);
+  const [isReliabilityBannerDismissed, setIsReliabilityBannerDismissed] = useState(false);
+
+  const refreshNativeReliabilityStatus = useCallback(() => {
+    if (!isNativeAndroidApp()) return;
+    void getNativeBackgroundReliabilityStatus().then((status) => {
+      setNativeReliabilityStatus(status);
+    });
+  }, []);
+
+  useEffect(() => {
+    if (!isNativeAndroidApp()) return;
+    refreshNativeReliabilityStatus();
+    const unsubResume = subscribeNativeResume(refreshNativeReliabilityStatus);
+    window.addEventListener('focus', refreshNativeReliabilityStatus);
+    return () => {
+      unsubResume();
+      window.removeEventListener('focus', refreshNativeReliabilityStatus);
+    };
+  }, [refreshNativeReliabilityStatus]);
+
   // Widget Data Bridge: syncs unified JSON in localStorage & dispatches 'mihrabWidgetSync'
   useEffect(() => {
     if (!widgetConfig.autoSync && !isNativeAndroidApp()) return;
@@ -2198,6 +2276,36 @@ export default function App() {
     }
     setSettings((prev) => {
       const updated = { ...prev, ...newSettings };
+      if (typeof newSettings.cityId === 'string' && newSettings.cityId) {
+        localStorage.setItem('mihrab_city_id', newSettings.cityId);
+      }
+      if (newSettings.calculationMethod) {
+        localStorage.setItem('mihrab_calculation_method', newSettings.calculationMethod);
+      }
+      if (newSettings.asrMethod) {
+        localStorage.setItem('mihrab_asr_method', newSettings.asrMethod);
+      }
+      if (newSettings.adhanReciter && ADHAN_SOURCES[newSettings.adhanReciter]) {
+        localStorage.setItem('mihrab_adhan_reciter', newSettings.adhanReciter);
+      }
+      if (newSettings.fajrAdhanReciter) {
+        const normalizedFajr = FAJR_ADHAN_SOURCES[newSettings.fajrAdhanReciter]
+          ? newSettings.fajrAdhanReciter
+          : FAJR_ADHAN_SOURCES[`fajr_${newSettings.fajrAdhanReciter}`]
+            ? `fajr_${newSettings.fajrAdhanReciter}`
+            : 'fajr_makkah';
+        updated.fajrAdhanReciter = normalizedFajr;
+        localStorage.setItem('mihrab_fajr_adhan_reciter', normalizedFajr);
+      }
+      if (typeof newSettings.fajrBoostVolume === 'boolean') {
+        localStorage.setItem('mihrab_fajr_boost_volume', String(newSettings.fajrBoostVolume));
+      }
+      if (typeof newSettings.volume === 'number' && Number.isFinite(newSettings.volume)) {
+        localStorage.setItem('mihrab_audio_volume', String(newSettings.volume));
+      }
+      if (typeof newSettings.notificationsEnabled === 'boolean') {
+        localStorage.setItem('mihrab_notifications_enabled', String(newSettings.notificationsEnabled));
+      }
       if (newSettings.iqamaMinutes) {
         localStorage.setItem('iqama_minutes_map', JSON.stringify(newSettings.iqamaMinutes));
       }
@@ -2840,6 +2948,111 @@ export default function App() {
               </button>
             </div>
           )}
+
+          {isNativeAndroidApp() &&
+            settings.notificationsEnabled !== false &&
+            !isReliabilityBannerDismissed &&
+            nativeReliabilityStatus &&
+            (!nativeReliabilityStatus.notificationsGranted ||
+              !nativeReliabilityStatus.exactAlarmsGranted ||
+              !nativeReliabilityStatus.fullScreenIntentGranted ||
+              !nativeReliabilityStatus.batteryOptimizationIgnored) && (
+              <div
+                dir="rtl"
+                className="mb-4 rounded-2xl border border-[#fbbf24]/55 bg-[#041f18]/95 p-3.5 sm:p-4 shadow-[0_8px_24px_rgba(0,0,0,0.45)] text-right"
+              >
+                <div className="flex items-start justify-between gap-3">
+                  <div className="flex items-start gap-2.5 min-w-0">
+                    <div className="w-9 h-9 rounded-xl bg-[#073329] border border-[#fbbf24]/50 flex items-center justify-center text-[#fbbf24] shrink-0 mt-0.5">
+                      <ShieldAlert className="w-5 h-5" />
+                    </div>
+                    <div className="space-y-1 min-w-0">
+                      <h4 className="text-xs sm:text-sm font-bold text-[#fbbf24]">
+                        تأكيد عمل الأذان والشاشة الكاملة عند إغلاق التطبيق
+                      </h4>
+                      <p className="text-[11px] sm:text-xs text-slate-300 leading-relaxed">
+                        لضمان ظهور الأذان وصوته في وقته الدقيق حتى عند إغلاق التطبيق أو قفل الشاشة، فعّل الأذونات الناقصة أدناه:
+                      </p>
+                      <div className="flex flex-wrap items-center gap-2 pt-1.5">
+                        {!nativeReliabilityStatus.notificationsGranted && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              void requestNativeNotificationPermission().then(
+                                refreshNativeReliabilityStatus
+                              )
+                            }
+                            className="min-h-[36px] px-3 py-1.5 rounded-xl bg-[#fbbf24] text-slate-950 text-xs font-black whitespace-nowrap"
+                          >
+                            تفعيل الإشعارات
+                          </button>
+                        )}
+                        {!nativeReliabilityStatus.exactAlarmsGranted && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              void requestNativeExactAlarmPermission().then(
+                                refreshNativeReliabilityStatus
+                              )
+                            }
+                            className="min-h-[36px] px-3 py-1.5 rounded-xl bg-[#fbbf24] text-slate-950 text-xs font-black whitespace-nowrap"
+                          >
+                            السماح بالمنبه الدقيق
+                          </button>
+                        )}
+                        {!nativeReliabilityStatus.fullScreenIntentGranted && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              void requestNativeFullScreenIntentPermission().then(
+                                refreshNativeReliabilityStatus
+                              )
+                            }
+                            className="min-h-[36px] px-3 py-1.5 rounded-xl bg-[#fbbf24] text-slate-950 text-xs font-black whitespace-nowrap"
+                          >
+                            شاشة الأذان فوق القفل
+                          </button>
+                        )}
+                        {!nativeReliabilityStatus.batteryOptimizationIgnored && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              void requestNativeIgnoreBatteryOptimizations().then(
+                                refreshNativeReliabilityStatus
+                              )
+                            }
+                            className="min-h-[36px] px-3 py-1.5 rounded-xl bg-[#073329] border border-[#fbbf24]/55 text-[#fbbf24] text-xs font-bold whitespace-nowrap"
+                          >
+                            استثناء البطارية في الخلفية
+                          </button>
+                        )}
+                        {!nativeReliabilityStatus.overlayGranted && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              void requestNativeOverlayPermission().then(
+                                refreshNativeReliabilityStatus
+                              )
+                            }
+                            className="min-h-[36px] px-3 py-1.5 rounded-xl bg-[#031713] border border-[#e5b869]/35 text-slate-200 text-xs font-semibold whitespace-nowrap"
+                          >
+                            الظهور فوق التطبيقات (اختياري)
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setIsReliabilityBannerDismissed(true)}
+                    aria-label="إخفاء تنبيه أذونات الخلفية"
+                    className="w-8 h-8 rounded-lg bg-[#031713] border border-[#e5b869]/30 text-slate-300 hover:text-white flex items-center justify-center shrink-0"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+              </div>
+            )}
 
           {activeTab === 'times' && (
             <PrayerTimesCard

@@ -295,7 +295,7 @@ export const FullScreenAdhanModal: React.FC<FullScreenAdhanModalProps> = ({
 
   const reciterInfo =
     stage === 'adhan'
-      ? getAdhanSource(prayerKey === 'fajr' ? settings.fajrAdhanReciter : settings.adhanReciter, prayerKey)
+      ? getAdhanSource(resolvePrayerReciter(settings, prayerKey), prayerKey)
       : getDuaSource(settings.duaAudioReciter);
 
   // Build silk sinusoidal curves for the Silk Audio Wave (Gold #e5b869 and Emerald)

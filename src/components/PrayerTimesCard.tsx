@@ -31,6 +31,7 @@ import {
   adhanPlayer,
   AudioPlayerState,
   ADHAN_SOURCES,
+  getAdhanSource,
   PreAdhanVoiceProfile,
   IqamaVoiceProfile,
   resolvePrayerReciter,
@@ -726,7 +727,11 @@ export const PrayerTimesCard: React.FC<PrayerTimesCardProps> = ({
     nextPrayerKey,
     PRAYERS.find((p) => p.key === nextPrayerKey)?.nameAr || 'الفجر'
   );
-  const reciterLabel = ADHAN_SOURCES[settings.adhanReciter]?.nameAr || 'الحرم المكي';
+  const resolvedNextReciterId = resolvePrayerReciter(settings, nextPrayerKey);
+  const reciterLabel =
+    getAdhanSource(resolvedNextReciterId, nextPrayerKey).nameAr ||
+    ADHAN_SOURCES[settings.adhanReciter]?.nameAr ||
+    'الحرم المكي';
 
   const handleOpenFullScreenAdhan = (key?: PrayerName) => {
     const targetKey = key || nextPrayerKey;

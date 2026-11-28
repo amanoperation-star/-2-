@@ -15,6 +15,7 @@ import org.json.JSONObject;
 
 public final class BackgroundReminderScheduler {
     public static final String STATE_PREFS = "mihrab_bg_alarm_state";
+    public static final String KEY_LAST_ADHAN_TARGET_MS = "last_adhan_target_epoch_ms";
     private static final String KEY_SALAWAT_NEXT_MS = "salawat_next_epoch_ms";
     private static final String KEY_SALAWAT_INTERVAL_MIN = "salawat_interval_mins";
     private static final String KEY_PERIODIC_NEXT_MS = "periodic_next_epoch_ms";
@@ -167,10 +168,15 @@ public final class BackgroundReminderScheduler {
             nextSchedule = activeSchedule;
         }
 
-        if (activeSchedule == null || activeSchedule.length() == 0) return;
-
         Calendar nowCal = Calendar.getInstance();
         nowCal.setTimeInMillis(nowMs);
+        activeSchedule = resolveScheduleForDayOffset(root, nowCal, 0, activeSchedule);
+        nextSchedule = resolveScheduleForDayOffset(root, nowCal, 1, nextSchedule);
+
+        if (activeSchedule == null || activeSchedule.length() == 0) return;
+
+        SharedPreferences statePrefs = context.getSharedPreferences(STATE_PREFS, Context.MODE_PRIVATE);
+        long lastFiredTargetMs = statePrefs.getLong(KEY_LAST_ADHAN_TARGET_MS, 0L);
 
         JSONObject prayerAdhanEnabled = audioSettings != null ? audioSettings.optJSONObject("prayerAdhanEnabled") : null;
 
@@ -184,7 +190,10 @@ public final class BackgroundReminderScheduler {
             if ("sunrise".equals(key)) continue;
             if (prayerAdhanEnabled != null && !prayerAdhanEnabled.optBoolean(key, true)) continue;
             long candidate = PrayerNotificationHelper.parseTimeTodayEpoch(nowCal, item.optString("time24", ""), 0);
-            if (candidate > nowMs + 1000L) {
+            if (
+                candidate > nowMs
+                    && (lastFiredTargetMs <= 0L || Math.abs(candidate - lastFiredTargetMs) >= 60_000L)
+            ) {
                 matchedPrayer = item;
                 matchedEpoch = candidate;
                 break;
@@ -199,7 +208,10 @@ public final class BackgroundReminderScheduler {
                 if ("sunrise".equals(key)) continue;
                 if (prayerAdhanEnabled != null && !prayerAdhanEnabled.optBoolean(key, true)) continue;
                 long candidate = PrayerNotificationHelper.parseTimeTodayEpoch(nowCal, item.optString("time24", ""), 1);
-                if (candidate > nowMs + 1000L) {
+                if (
+                    candidate > nowMs
+                        && (lastFiredTargetMs <= 0L || Math.abs(candidate - lastFiredTargetMs) >= 60_000L)
+                ) {
                     matchedPrayer = item;
                     matchedEpoch = candidate;
                     break;
@@ -291,10 +303,11 @@ public final class BackgroundReminderScheduler {
             activeSchedule = root.optJSONArray("dailyPrayers");
             nextSchedule = activeSchedule;
         }
-        if (activeSchedule == null || activeSchedule.length() == 0) return;
-
         Calendar nowCal = Calendar.getInstance();
         nowCal.setTimeInMillis(nowMs);
+        activeSchedule = resolveScheduleForDayOffset(root, nowCal, 0, activeSchedule);
+        nextSchedule = resolveScheduleForDayOffset(root, nowCal, 1, nextSchedule);
+        if (activeSchedule == null || activeSchedule.length() == 0) return;
 
         JSONObject matchedPrayer = null;
         long matchedAdhanEpoch = 0L;
@@ -402,10 +415,11 @@ public final class BackgroundReminderScheduler {
             activeSchedule = root.optJSONArray("dailyPrayers");
             nextSchedule = activeSchedule;
         }
-        if (activeSchedule == null || activeSchedule.length() == 0) return;
-
         Calendar nowCal = Calendar.getInstance();
         nowCal.setTimeInMillis(nowMs);
+        activeSchedule = resolveScheduleForDayOffset(root, nowCal, 0, activeSchedule);
+        nextSchedule = resolveScheduleForDayOffset(root, nowCal, 1, nextSchedule);
+        if (activeSchedule == null || activeSchedule.length() == 0) return;
 
         JSONObject matchedPrayer = null;
         long matchedAdhanEpoch = 0L;
@@ -413,7 +427,12 @@ public final class BackgroundReminderScheduler {
 
         int[] dayOffsets = new int[] { -1, 0, 1 };
         for (int dayOffset : dayOffsets) {
-            JSONArray sched = dayOffset == 1 ? nextSchedule : activeSchedule;
+            JSONArray sched = resolveScheduleForDayOffset(
+                root,
+                nowCal,
+                dayOffset,
+                dayOffset == 1 ? nextSchedule : activeSchedule
+            );
             if (sched == null) continue;
             for (int i = 0; i < sched.length(); i++) {
                 JSONObject item = sched.optJSONObject(i);
@@ -535,6 +554,11 @@ public final class BackgroundReminderScheduler {
             nextSchedule = activeSchedule;
         }
 
+        Calendar nowCal = Calendar.getInstance();
+        nowCal.setTimeInMillis(nowMs);
+        activeSchedule = resolveScheduleForDayOffset(root, nowCal, 0, activeSchedule);
+        nextSchedule = resolveScheduleForDayOffset(root, nowCal, 1, nextSchedule);
+
         String fallbackMaghrib = lastThird != null ? lastThird.optString("maghribTime24", "18:00") : "18:00";
         String fallbackFajr = lastThird != null ? lastThird.optString("fajrTime24", "05:00") : "05:00";
         String todayMaghrib24 = findScheduleTime24(activeSchedule, "maghrib", fallbackMaghrib);
@@ -542,9 +566,6 @@ public final class BackgroundReminderScheduler {
         String todayFajr24 = findScheduleTime24(activeSchedule, "fajr", fallbackFajr);
         String nextFajr24 = findScheduleTime24(nextSchedule, "fajr", todayFajr24);
         String fajrTime12 = findScheduleTime12(nextSchedule, "fajr", findScheduleTime12(activeSchedule, "fajr", ""));
-
-        Calendar nowCal = Calendar.getInstance();
-        nowCal.setTimeInMillis(nowMs);
 
         long matchedTriggerEpoch = 0L;
         int[] nightOffsets = new int[] { -1, 0, 1 };
@@ -825,5 +846,28 @@ public final class BackgroundReminderScheduler {
         } catch (Exception ignored) {
             // ignore
         }
+    }
+
+    private static JSONArray resolveScheduleForDayOffset(
+        JSONObject root,
+        Calendar baseCal,
+        int dayOffset,
+        JSONArray fallbackSchedule
+    ) {
+        if (root != null && baseCal != null) {
+            JSONObject upcomingMap = root.optJSONObject("upcomingDaysSchedule");
+            if (upcomingMap != null) {
+                Calendar target = (Calendar) baseCal.clone();
+                target.add(Calendar.DAY_OF_YEAR, dayOffset);
+                String targetDateKey = new SimpleDateFormat("yyyy-MM-dd", Locale.US).format(
+                    target.getTime()
+                );
+                JSONArray exactDay = upcomingMap.optJSONArray(targetDateKey);
+                if (exactDay != null && exactDay.length() > 0) {
+                    return exactDay;
+                }
+            }
+        }
+        return fallbackSchedule;
     }
 }

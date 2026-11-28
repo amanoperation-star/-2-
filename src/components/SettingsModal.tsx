@@ -576,6 +576,22 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   }, [isOpen, initialTab]);
 
   useEffect(() => {
+    if (!isOpen) return;
+    if (settings.adhanReciter && ADHAN_SOURCES[settings.adhanReciter]) {
+      setSelectedAdhanReciter(settings.adhanReciter);
+    }
+    const rawFajr = settings.fajrAdhanReciter || 'fajr_makkah';
+    setSelectedFajrReciter(
+      FAJR_ADHAN_SOURCES[rawFajr]
+        ? rawFajr
+        : FAJR_ADHAN_SOURCES[`fajr_${rawFajr}`]
+          ? `fajr_${rawFajr}`
+          : 'fajr_makkah'
+    );
+    setFajrBoost(settings.fajrBoostVolume ?? true);
+  }, [isOpen, settings.adhanReciter, settings.fajrAdhanReciter, settings.fajrBoostVolume]);
+
+  useEffect(() => {
     if (!isOpen || !isNativeAndroidApp()) return;
     const refreshOverlayPerm = () => {
       void getNativeBackgroundReliabilityStatus().then((st) => {
@@ -816,6 +832,33 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     const nh = Math.floor(total / 60);
     const nm = total % 60;
     return formatTime12Ar(`${nh.toString().padStart(2, '0')}:${nm.toString().padStart(2, '0')}`);
+  };
+
+  const applyRegularReciterChange = (val: string) => {
+    setSelectedAdhanReciter(val);
+    const cur = settings.prayerReciters || {};
+    onUpdateSettings({
+      adhanReciter: val,
+      prayerReciters: {
+        ...cur,
+        dhuhr: val,
+        asr: val,
+        maghrib: val,
+        isha: val,
+      },
+    });
+  };
+
+  const applyFajrReciterChange = (val: string) => {
+    setSelectedFajrReciter(val);
+    const cur = settings.prayerReciters || {};
+    onUpdateSettings({
+      fajrAdhanReciter: val,
+      prayerReciters: {
+        ...cur,
+        fajr: val,
+      },
+    });
   };
 
   const handleSaveChanges = () => {
@@ -4137,11 +4180,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               </div>
               <select
                 value={selectedAdhanReciter}
-                onChange={(e) => {
-                  const val = e.target.value;
-                  setSelectedAdhanReciter(val);
-                  onUpdateSettings({ adhanReciter: val });
-                }}
+                onChange={(e) => applyRegularReciterChange(e.target.value)}
                 className="w-full bg-[#021410] border border-[#e5b869]/35 rounded-xl px-4 py-3 text-sm text-slate-100 focus:outline-none focus:border-[#fbbf24] text-right font-sans"
               >
                 {Object.values(ADHAN_SOURCES).map((item) => (
@@ -4239,11 +4278,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               </div>
               <select
                 value={selectedFajrReciter}
-                onChange={(e) => {
-                  const val = e.target.value;
-                  setSelectedFajrReciter(val);
-                  onUpdateSettings({ fajrAdhanReciter: val });
-                }}
+                onChange={(e) => applyFajrReciterChange(e.target.value)}
                 className="w-full bg-[#021410] border border-[#e5b869]/35 rounded-xl px-4 py-3 text-sm text-slate-100 focus:outline-none focus:border-[#fbbf24] text-right font-sans"
               >
                 {Object.values(FAJR_ADHAN_SOURCES).map((item) => (
@@ -4456,8 +4491,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                                     type="button"
                                     onClick={() =>
                                       isFajrTab
-                                        ? setSelectedFajrReciter(src.id)
-                                        : setSelectedAdhanReciter(src.id)
+                                        ? applyFajrReciterChange(src.id)
+                                        : applyRegularReciterChange(src.id)
                                     }
                                     className={`min-h-[44px] px-3 py-1.5 rounded-xl text-xs font-bold border whitespace-nowrap shrink-0 transition-colors ${
                                       isSelected
@@ -4583,7 +4618,11 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   <input
                     type="checkbox"
                     checked={fajrBoost}
-                    onChange={(e) => setFajrBoost(e.target.checked)}
+                    onChange={(e) => {
+                      const next = e.target.checked;
+                      setFajrBoost(next);
+                      onUpdateSettings({ fajrBoostVolume: next });
+                    }}
                     className="sr-only peer"
                   />
                   <div className="w-11 h-6 bg-slate-800 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full rtl:peer-checked:after:-translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:start-[2px] after:bg-white after:border-slate-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-gradient-to-r peer-checked:from-[#fbbf24] peer-checked:to-emerald-500"></div>

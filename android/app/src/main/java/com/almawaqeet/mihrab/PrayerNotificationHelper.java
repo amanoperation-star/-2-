@@ -1,6 +1,7 @@
 package com.almawaqeet.mihrab;
 
 import android.Manifest;
+import android.app.ActivityOptions;
 import android.app.AlarmManager;
 import android.app.Notification;
 import android.app.NotificationChannel;
@@ -414,20 +415,15 @@ public final class PrayerNotificationHelper {
         );
     }
 
-    public static Notification buildAdhanForegroundNotification(
+    public static PendingIntent buildAdhanFullScreenPendingIntent(
         Context context,
         String prayerKey,
         String prayerNameAr,
         String prayerTime12,
         String cityNameAr,
         String reciterNameAr,
-        String mosqueTheme,
-        boolean useFullScreenIntent
+        String mosqueTheme
     ) {
-        ensureChannels(context);
-        MosqueVisual mosque = resolveMosqueVisual(mosqueTheme, prayerKey);
-        Bitmap mosqueBitmap = decodeSafeNotificationBitmap(context, mosque.drawableResId);
-
         Intent fullScreenIntent = new Intent(context, AdhanAlarmActivity.class);
         fullScreenIntent.putExtra("prayer_key", prayerKey);
         fullScreenIntent.putExtra("prayer_name", prayerNameAr);
@@ -440,11 +436,75 @@ public final class PrayerNotificationHelper {
                 | Intent.FLAG_ACTIVITY_SINGLE_TOP
                 | Intent.FLAG_ACTIVITY_CLEAR_TOP
         );
-        PendingIntent fullScreenPi = PendingIntent.getActivity(
+        int flags = PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE;
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            android.os.Bundle options = ActivityOptions.makeBasic()
+                .setPendingIntentBackgroundActivityStartMode(
+                    ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED
+                )
+                .toBundle();
+            return PendingIntent.getActivity(
+                context,
+                REQUEST_CODE_ADHAN_FULLSCREEN,
+                fullScreenIntent,
+                flags,
+                options
+            );
+        }
+        return PendingIntent.getActivity(
             context,
             REQUEST_CODE_ADHAN_FULLSCREEN,
             fullScreenIntent,
-            PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
+            flags
+        );
+    }
+
+    public static Notification buildAdhanForegroundNotification(
+        Context context,
+        String prayerKey,
+        String prayerNameAr,
+        String prayerTime12,
+        String cityNameAr,
+        String reciterNameAr,
+        String mosqueTheme,
+        boolean useFullScreenIntent
+    ) {
+        return buildAdhanForegroundNotification(
+            context,
+            prayerKey,
+            prayerNameAr,
+            prayerTime12,
+            cityNameAr,
+            reciterNameAr,
+            mosqueTheme,
+            useFullScreenIntent,
+            false
+        );
+    }
+
+    public static Notification buildAdhanForegroundNotification(
+        Context context,
+        String prayerKey,
+        String prayerNameAr,
+        String prayerTime12,
+        String cityNameAr,
+        String reciterNameAr,
+        String mosqueTheme,
+        boolean useFullScreenIntent,
+        boolean onlyAlertOnce
+    ) {
+        ensureChannels(context);
+        MosqueVisual mosque = resolveMosqueVisual(mosqueTheme, prayerKey);
+        Bitmap mosqueBitmap = decodeSafeNotificationBitmap(context, mosque.drawableResId);
+
+        PendingIntent fullScreenPi = buildAdhanFullScreenPendingIntent(
+            context,
+            prayerKey,
+            prayerNameAr,
+            prayerTime12,
+            cityNameAr,
+            reciterNameAr,
+            mosqueTheme
         );
 
         Intent stopIntent = new Intent(context, BackgroundAlarmReceiver.class);
@@ -482,7 +542,7 @@ public final class PrayerNotificationHelper {
                 .setCategory(NotificationCompat.CATEGORY_ALARM)
                 .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
                 .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
-                .setOnlyAlertOnce(false)
+                .setOnlyAlertOnce(onlyAlertOnce)
                 .setAutoCancel(true)
                 .setContentIntent(fullScreenPi)
                 .addAction(R.drawable.ic_stat_mihrab, "فتح شاشة الأذان", fullScreenPi)
@@ -527,7 +587,6 @@ public final class PrayerNotificationHelper {
         ensureChannels(context);
 
         try {
-            cancelAdhanNotification(context);
             Notification notification = buildAdhanForegroundNotification(
                 context,
                 prayerKey,
@@ -536,7 +595,8 @@ public final class PrayerNotificationHelper {
                 cityNameAr,
                 reciterNameAr,
                 mosqueTheme,
-                useFullScreenIntent
+                useFullScreenIntent,
+                false
             );
             NotificationManagerCompat.from(context).notify(ADHAN_ALERT_NOTIFICATION_ID, notification);
         } catch (Exception ignored) {
@@ -1110,16 +1170,28 @@ public final class PrayerNotificationHelper {
             }
 
             long nowMs = System.currentTimeMillis();
-            String nowDateKey = new SimpleDateFormat("yyyy-MM-dd", Locale.US).format(new Date(nowMs));
+            SimpleDateFormat dateKeyFmt = new SimpleDateFormat("yyyy-MM-dd", Locale.US);
+            String nowDateKey = dateKeyFmt.format(new Date(nowMs));
+            Calendar tomCal = Calendar.getInstance();
+            tomCal.setTimeInMillis(nowMs);
+            tomCal.add(Calendar.DAY_OF_YEAR, 1);
+            String nextDayDateKey = dateKeyFmt.format(tomCal.getTime());
+
             String tomorrowDateKey = root.optString("tomorrowDateKey", "");
             String tomorrowHijri = root.optString("tomorrowHijriDate", state.hijriDate);
 
+            JSONObject upcomingMap = root.optJSONObject("upcomingDaysSchedule");
+            JSONArray upcomingToday = upcomingMap != null ? upcomingMap.optJSONArray(nowDateKey) : null;
+            JSONArray upcomingTomorrow = upcomingMap != null ? upcomingMap.optJSONArray(nextDayDateKey) : null;
+
             JSONArray todaySchedule = root.optJSONArray("todaySchedule");
             JSONArray tomorrowSchedule = root.optJSONArray("tomorrowSchedule");
-            JSONArray activeSchedule = todaySchedule;
-            JSONArray nextSchedule = tomorrowSchedule != null ? tomorrowSchedule : todaySchedule;
+            JSONArray activeSchedule = upcomingToday != null && upcomingToday.length() > 0 ? upcomingToday : todaySchedule;
+            JSONArray nextSchedule = upcomingTomorrow != null && upcomingTomorrow.length() > 0
+                ? upcomingTomorrow
+                : (tomorrowSchedule != null ? tomorrowSchedule : todaySchedule);
 
-            if (!tomorrowDateKey.isEmpty() && tomorrowDateKey.equals(nowDateKey) && tomorrowSchedule != null) {
+            if (upcomingToday == null && !tomorrowDateKey.isEmpty() && tomorrowDateKey.equals(nowDateKey) && tomorrowSchedule != null) {
                 activeSchedule = tomorrowSchedule;
                 nextSchedule = tomorrowSchedule;
                 state.hijriDate = tomorrowHijri;

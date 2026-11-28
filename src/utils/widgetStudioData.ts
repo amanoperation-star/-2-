@@ -13,13 +13,18 @@ import {
   countCompletedRawatibRakats,
   loadSunnahRawatibState,
 } from './sunnahRawatibData';
-import { calculatePrayerTimes } from './prayerCalculator';
-import { syncNativeAndroidWidgetData } from './nativeAndroidBridge';
+import { applyPrayerTimeOffsets, calculatePrayerTimes } from './prayerCalculator';
+import {
+  cacheNativeAudioFile,
+  isNativeAndroidApp,
+  syncNativeAndroidWidgetData,
+} from './nativeAndroidBridge';
 import {
   IQAMA_SHEIKH_VOICES,
   PRE_ADHAN_SHEIKH_VOICES,
   getAdhanSource,
   getDuaSource,
+  resolvePrayerReciter,
 } from './audioAdhan';
 import { PERIODIC_VERSES_AND_HADITHS } from './islamicData';
 import { calculateDuhaSchedule } from './duhaSunriseData';
@@ -89,6 +94,7 @@ export interface WidgetBridgePayload {
   dailyPrayers: WidgetBridgePrayerEntry[];
   todaySchedule: WidgetBridgePrayerEntry[];
   tomorrowSchedule: WidgetBridgePrayerEntry[];
+  upcomingDaysSchedule?: Record<string, WidgetBridgePrayerEntry[]>;
   sunnahProgress: {
     rawatibCompleted: number;
     rawatibTarget: number;
@@ -142,6 +148,18 @@ export interface WidgetBridgePayload {
     duaAssetUrl: string;
     adhanReciterNameAr: string;
     fajrAdhanReciterNameAr: string;
+    adhanRemoteUrls?: string[];
+    fajrAdhanRemoteUrls?: string[];
+    duaRemoteUrls?: string[];
+    prayerReciters?: Record<
+      string,
+      {
+        reciterId: string;
+        nameAr: string;
+        assetUrl: string;
+        remoteUrls: string[];
+      }
+    >;
   };
   preAdhanSettings?: {
     minutes: number;
@@ -563,13 +581,16 @@ export function buildWidgetBridgePayload(params: {
 
   const tomorrowDate = new Date(now);
   tomorrowDate.setDate(tomorrowDate.getDate() + 1);
-  const tomorrowTimes = calculatePrayerTimes(
-    tomorrowDate,
-    currentLocation.lat,
-    currentLocation.lng,
-    currentLocation.timezone,
-    settings.calculationMethod,
-    settings.asrMethod
+  const tomorrowTimes = applyPrayerTimeOffsets(
+    calculatePrayerTimes(
+      tomorrowDate,
+      currentLocation.lat,
+      currentLocation.lng,
+      currentLocation.timezone,
+      settings.calculationMethod,
+      settings.asrMethod
+    ),
+    settings.prayerOffsets
   );
   const isTomorrowFriday = tomorrowDate.getDay() === 5;
   const tomorrowNamesAr: Record<PrayerName, string> = {
@@ -588,6 +609,48 @@ export function buildWidgetBridgePayload(params: {
     isNext: false,
   }));
 
+  // Precompute 30 days of exact prayer times (with offsets) so closed-app alarms remain second-accurate for a full month
+  const upcomingDaysSchedule: Record<string, WidgetBridgePrayerEntry[]> = {
+    [toLocalDateKey(now)]: todaySchedule,
+    [toLocalDateKey(tomorrowDate)]: tomorrowSchedule,
+  };
+  for (let dayOffset = 2; dayOffset < 30; dayOffset++) {
+    const targetDate = new Date(now);
+    targetDate.setDate(targetDate.getDate() + dayOffset);
+    const dayTimes = applyPrayerTimeOffsets(
+      calculatePrayerTimes(
+        targetDate,
+        currentLocation.lat,
+        currentLocation.lng,
+        currentLocation.timezone,
+        settings.calculationMethod,
+        settings.asrMethod
+      ),
+      settings.prayerOffsets
+    );
+    const dayIsFriday = targetDate.getDay() === 5;
+    upcomingDaysSchedule[toLocalDateKey(targetDate)] = order.map((key) => ({
+      key,
+      nameAr:
+        key === 'dhuhr'
+          ? dayIsFriday
+            ? 'الجمعة'
+            : 'الظهر'
+          : key === 'fajr'
+            ? 'الفجر'
+            : key === 'sunrise'
+              ? 'الشروق'
+              : key === 'asr'
+                ? 'العصر'
+                : key === 'maghrib'
+                  ? 'المغرب'
+                  : 'العشاء',
+      time24: dayTimes[key],
+      time12: format12HourShort(dayTimes[key]),
+      isNext: false,
+    }));
+  }
+
   const rawatibCompleted = countCompletedRawatibRakats(loadSunnahRawatibState());
   const rawatibPercent = Math.round((rawatibCompleted / RAWATIB_TOTAL_TARGET) * 100);
   const khatmaSchedule = getDailyWirdSchedule(loadKhatmaState());
@@ -602,9 +665,36 @@ export function buildWidgetBridgePayload(params: {
   const quietState = loadQuietModeState();
   const quietEval = evaluateQuietMode(quietState, now);
 
+  const splitSourceUrls = (urls: string[], fallbackLocal: string) => {
+    const assetUrl = urls.find((u) => u.startsWith('/audio/')) || fallbackLocal;
+    const remoteUrls = urls.filter((u) => u.startsWith('http://') || u.startsWith('https://'));
+    return { assetUrl, remoteUrls };
+  };
+
   const adhanSource = getAdhanSource(settings.adhanReciter || 'makkah', 'dhuhr');
   const fajrAdhanSource = getAdhanSource(settings.fajrAdhanReciter || 'fajr_makkah', 'fajr');
   const duaSource = getDuaSource(settings.duaAudioReciter || 'shaarawy');
+
+  const adhanSplit = splitSourceUrls(adhanSource.urls, '/audio/adhan-makkah.mp3');
+  const fajrSplit = splitSourceUrls(fajrAdhanSource.urls, '/audio/adhan-fajr-makkah.mp3');
+  const duaSplit = splitSourceUrls(duaSource.urls, '/audio/dua-shaarawy.mp3');
+
+  const prayerRecitersPayload: Record<
+    string,
+    { reciterId: string; nameAr: string; assetUrl: string; remoteUrls: string[] }
+  > = {};
+  for (const pKey of ['fajr', 'dhuhr', 'asr', 'maghrib', 'isha'] as const) {
+    const resolvedId = resolvePrayerReciter(settings, pKey);
+    const resolvedSrc = getAdhanSource(resolvedId, pKey);
+    const fallbackAsset = pKey === 'fajr' ? '/audio/adhan-fajr-makkah.mp3' : '/audio/adhan-makkah.mp3';
+    const { assetUrl, remoteUrls } = splitSourceUrls(resolvedSrc.urls, fallbackAsset);
+    prayerRecitersPayload[pKey] = {
+      reciterId: resolvedSrc.id,
+      nameAr: resolvedSrc.nameAr,
+      assetUrl,
+      remoteUrls,
+    };
+  }
 
   const preAdhanVoiceMode = settings.preAdhanVoiceMode || 'rotate';
   const preAdhanVoice =
@@ -648,6 +738,7 @@ export function buildWidgetBridgePayload(params: {
     dailyPrayers,
     todaySchedule,
     tomorrowSchedule,
+    upcomingDaysSchedule,
     sunnahProgress: {
       rawatibCompleted,
       rawatibTarget: RAWATIB_TOTAL_TARGET,
@@ -702,11 +793,15 @@ export function buildWidgetBridgePayload(params: {
       autoDuaAfterAdhan: settings.autoDuaAfterAdhan !== false,
       duaAudioReciter: settings.duaAudioReciter || 'shaarawy',
       meetingModeEnabled: Boolean(settings.meetingModeEnabled),
-      adhanAssetUrl: adhanSource.urls[0] || '/audio/adhan-makkah.mp3',
-      fajrAdhanAssetUrl: fajrAdhanSource.urls[0] || '/audio/adhan-fajr-makkah.mp3',
-      duaAssetUrl: duaSource.urls[0] || '/audio/dua-shaarawy.mp3',
+      adhanAssetUrl: adhanSplit.assetUrl,
+      fajrAdhanAssetUrl: fajrSplit.assetUrl,
+      duaAssetUrl: duaSplit.assetUrl,
       adhanReciterNameAr: adhanSource.nameAr,
       fajrAdhanReciterNameAr: fajrAdhanSource.nameAr,
+      adhanRemoteUrls: adhanSplit.remoteUrls,
+      fajrAdhanRemoteUrls: fajrSplit.remoteUrls,
+      duaRemoteUrls: duaSplit.remoteUrls,
+      prayerReciters: prayerRecitersPayload,
     },
     preAdhanSettings: {
       minutes: settings.preAdhanReminderMinutes ?? 10,
@@ -763,6 +858,37 @@ export function buildWidgetBridgePayload(params: {
   };
 }
 
+const nativeCachedAudioRequests = new Set<string>();
+
+function queueNativeActiveAudioCache(payload: WidgetBridgePayload): void {
+  if (!isNativeAndroidApp()) return;
+  const audio = payload.audioSettings;
+  const entries: Array<{ assetUrl: string; remoteUrls?: string[] }> = [
+    { assetUrl: audio.adhanAssetUrl, remoteUrls: audio.adhanRemoteUrls },
+    { assetUrl: audio.fajrAdhanAssetUrl, remoteUrls: audio.fajrAdhanRemoteUrls },
+    { assetUrl: audio.duaAssetUrl, remoteUrls: audio.duaRemoteUrls },
+  ];
+  if (audio.prayerReciters) {
+    for (const item of Object.values(audio.prayerReciters)) {
+      entries.push({ assetUrl: item.assetUrl, remoteUrls: item.remoteUrls });
+    }
+  }
+  for (const entry of entries) {
+    if (!entry.assetUrl || !entry.remoteUrls || entry.remoteUrls.length === 0) continue;
+    if (nativeCachedAudioRequests.has(entry.assetUrl)) continue;
+    nativeCachedAssetRequest(entry.assetUrl, entry.remoteUrls);
+  }
+}
+
+function nativeCachedAssetRequest(assetUrl: string, remoteUrls: string[]): void {
+  nativeCachedAudioRequests.add(assetUrl);
+  void cacheNativeAudioFile(assetUrl, remoteUrls).then((ok) => {
+    if (!ok) {
+      nativeCachedAudioRequests.delete(assetUrl);
+    }
+  });
+}
+
 export function syncWidgetDataBridge(params: {
   prayerTimes: PrayerTimeData;
   currentLocation: CityLocation;
@@ -775,6 +901,7 @@ export function syncWidgetDataBridge(params: {
       localStorage.setItem(MIHRAB_WIDGET_BRIDGE_KEY, JSON.stringify(payload));
       window.dispatchEvent(new CustomEvent('mihrabWidgetSync', { detail: payload }));
       void syncNativeAndroidWidgetData(payload);
+      queueNativeActiveAudioCache(payload);
     } catch {
       // ignore storage errors
     }

@@ -89,6 +89,11 @@ interface WidgetBridgePluginInterface {
   }>;
   consumeLaunchShortcut(): Promise<{ route: string | null }>;
   consumeLaunchAction(): Promise<NativeLaunchAction>;
+  cacheNativeAudio(options: {
+    assetPath: string;
+    urls: string[];
+  }): Promise<{ cached: boolean; alreadyExists?: boolean }>;
+  removeNativeAudio(options: { assetPath: string }): Promise<{ removed: boolean }>;
 }
 
 export interface NativeWidgetInteractiveState {
@@ -494,4 +499,26 @@ export function subscribeNativeBackButton(onBackPress: () => boolean): () => voi
       void listenerHandle.remove();
     }
   };
+}
+
+export async function cacheNativeAudioFile(
+  assetPath: string,
+  urls: string[]
+): Promise<boolean> {
+  if (!isNativeAndroidApp() || !assetPath || urls.length === 0) return false;
+  try {
+    const res = await WidgetBridge.cacheNativeAudio({ assetPath, urls });
+    return Boolean(res?.cached);
+  } catch {
+    return false;
+  }
+}
+
+export async function removeNativeAudioFile(assetPath: string): Promise<void> {
+  if (!isNativeAndroidApp() || !assetPath) return;
+  try {
+    await WidgetBridge.removeNativeAudio({ assetPath });
+  } catch {
+    // ignore cleanup errors
+  }
 }
