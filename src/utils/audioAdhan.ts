@@ -830,7 +830,7 @@ export type ActiveAudioType = 'none' | 'adhan' | 'dua' | 'adhkar' | 'pre_adhan_r
 export interface AudioPlayerListener {
   onStateChange?: (state: AudioPlayerState, audioType: ActiveAudioType) => void;
   onProgress?: (currentTime: number, duration: number, percentage: number) => void;
-  onError?: (errorMessage: string, isFatal: boolean) => void;
+  onError?: (errorMessage: string, isFatal: boolean, audioType?: ActiveAudioType) => void;
   onUnlocked?: () => void;
   onAdhanEnded?: (prayerKey?: string) => void;
   onDuaEnded?: () => void;
@@ -868,6 +868,8 @@ class AdhanPlayerManager {
   private shortDhikrRotationIndex: number = 0;
   private fallbackDhikrText: string | null = null;
   private audioPlayNonce: number = 0;
+  private lastFailedAttemptKey: string | null = null;
+  private urlRetryTimeoutId: number | null = null;
   private skipNextAutoCache: boolean = false;
   private autoDuaTimeoutId: number | null = null;
   private suppressNextAutoDua: boolean = false;
@@ -995,16 +997,19 @@ class AdhanPlayerManager {
     });
 
     this.audio.addEventListener('play', () => {
+      if (this.audio?.src?.startsWith('data:audio/wav')) return;
       this.setState('playing', this.activeType);
     });
 
     this.audio.addEventListener('pause', () => {
-      if (this.state !== 'loading' && this.state !== 'error') {
+      if (this.audio?.src?.startsWith('data:audio/wav')) return;
+      if (this.state !== 'loading' && this.state !== 'error' && this.state !== 'idle') {
         this.setState('paused', this.activeType);
       }
     });
 
     this.audio.addEventListener('ended', () => {
+      if (this.audio?.src?.startsWith('data:audio/wav')) return;
       const finishedType = this.activeType;
       const finishedPrayerKey = this.currentPrayerKey;
       this.setState('idle', 'none');
@@ -1034,8 +1039,17 @@ class AdhanPlayerManager {
     });
 
     this.audio.addEventListener('error', (e) => {
+      const currentSrc = this.audio?.getAttribute('src') || this.audio?.src || '';
+      if (
+        !currentSrc ||
+        currentSrc.startsWith('data:audio/wav') ||
+        this.state === 'idle' ||
+        this.activeType === 'none'
+      ) {
+        return;
+      }
       console.warn('Audio playback error on URL:', this.audio?.src, e);
-      this.handleUrlFailure();
+      this.handleUrlFailure('Audio element error', this.audioPlayNonce, this.currentUrlIndex);
     });
   }
 
@@ -1054,6 +1068,9 @@ class AdhanPlayerManager {
   private setState(newState: AudioPlayerState, audioType: ActiveAudioType = this.activeType) {
     this.state = newState;
     this.activeType = audioType;
+    if (newState === 'playing') {
+      this.lastError = null;
+    }
     this.listeners.forEach((l) => l.onStateChange?.(newState, audioType));
   }
 
@@ -1061,9 +1078,13 @@ class AdhanPlayerManager {
     this.listeners.forEach((l) => l.onProgress?.(currentTime, duration, percentage));
   }
 
-  private notifyError(message: string, isFatal: boolean) {
+  private notifyError(
+    message: string,
+    isFatal: boolean,
+    audioType: ActiveAudioType = this.activeType
+  ) {
     this.lastError = message;
-    this.listeners.forEach((l) => l.onError?.(message, isFatal));
+    this.listeners.forEach((l) => l.onError?.(message, isFatal, audioType));
   }
 
   // Pre-unlock audio permission for autoplay/adhan/pre-adhan/iqama/salawat without browser blocking
@@ -1233,8 +1254,13 @@ class AdhanPlayerManager {
       this.qiyamAudio.currentTime = 0;
     }
 
+    if (this.urlRetryTimeoutId !== null) {
+      window.clearTimeout(this.urlRetryTimeoutId);
+      this.urlRetryTimeoutId = null;
+    }
     const source = getAdhanSource(reciterId, prayerKey);
     this.audioPlayNonce++;
+    this.lastFailedAttemptKey = null;
     this.activeType = 'adhan';
     this.currentPrayerKey = prayerKey;
     this.currentReciter = source.id;
@@ -1260,8 +1286,13 @@ class AdhanPlayerManager {
       window.clearTimeout(this.autoDuaTimeoutId);
       this.autoDuaTimeoutId = null;
     }
+    if (this.urlRetryTimeoutId !== null) {
+      window.clearTimeout(this.urlRetryTimeoutId);
+      this.urlRetryTimeoutId = null;
+    }
     const source = getDuaSource(duaId);
     this.audioPlayNonce++;
+    this.lastFailedAttemptKey = null;
     this.activeType = 'dua';
     this.currentReciter = source.id;
     this.currentReciterUrls = [...source.urls];
@@ -1286,13 +1317,20 @@ class AdhanPlayerManager {
     sampleText?: string,
     period: 'morning' | 'evening' | 'general' = 'general'
   ): Promise<'playing' | 'blocked' | 'fallback'> {
+    if (this.urlRetryTimeoutId !== null) {
+      window.clearTimeout(this.urlRetryTimeoutId);
+      this.urlRetryTimeoutId = null;
+    }
     const resolvedPeriod: AdhkarPeriod = period === 'evening' ? 'evening' : 'morning';
     const validId = resolveValidAdhkarReciterForPeriod(reciterId, resolvedPeriod, true);
     const source = ADHKAR_SOURCES[validId] || ADHKAR_SOURCES.alafasy_adhkar;
     this.audioPlayNonce++;
+    this.lastFailedAttemptKey = null;
+    this.skipNextAutoCache = false;
     this.autoplayBlocked = false;
     this.activeType = 'adhkar';
     this.currentReciter = source.id;
+    this.fallbackDhikrText = sampleText || null;
     this.lastError = null;
 
     const periodUrls =
@@ -1333,11 +1371,17 @@ class AdhanPlayerManager {
     preferredSheikhId: ShortAdhkarSheikhId = 'rotate',
     fallbackText?: string
   ): Promise<{ sheikhNameAr: string }> {
+    if (this.urlRetryTimeoutId !== null) {
+      window.clearTimeout(this.urlRetryTimeoutId);
+      this.urlRetryTimeoutId = null;
+    }
     const rotationIdx = this.shortDhikrRotationIndex++;
     const primaryChoice = resolveShortDhikrClip(dhikrId, preferredSheikhId, rotationIdx);
     const allChoices = SHORT_DHIKR_AUDIO_MAP[dhikrId] || [];
 
     this.audioPlayNonce++;
+    this.lastFailedAttemptKey = null;
+    this.skipNextAutoCache = false;
     this.activeType = 'adhkar';
     this.fallbackDhikrText = fallbackText || null;
     this.lastError = null;
@@ -1895,12 +1939,13 @@ class AdhanPlayerManager {
 
   private async tryPlayCurrentUrl(): Promise<'playing' | 'blocked' | 'fallback'> {
     const nonce = this.audioPlayNonce;
-    if (!this.audio || this.currentUrlIndex >= this.currentReciterUrls.length) {
+    const urlIndex = this.currentUrlIndex;
+    if (!this.audio || urlIndex >= this.currentReciterUrls.length) {
       this.fallbackToSynthesizer();
       return 'fallback';
     }
 
-    const rawUrl = this.currentReciterUrls[this.currentUrlIndex];
+    const rawUrl = this.currentReciterUrls[urlIndex];
     this.setState('loading', this.activeType);
 
     try {
@@ -1917,6 +1962,7 @@ class AdhanPlayerManager {
         await playPromise;
         if (nonce !== this.audioPlayNonce) return 'fallback';
         this.autoplayBlocked = false;
+        this.lastError = null;
         this.setState('playing', this.activeType);
         this.isUnlocked = true;
       }
@@ -1924,6 +1970,9 @@ class AdhanPlayerManager {
     } catch (err: unknown) {
       if (nonce !== this.audioPlayNonce) return 'fallback';
       const errName = err instanceof Error ? err.name : '';
+      if (errName === 'AbortError') {
+        return 'fallback';
+      }
       if (errName === 'NotAllowedError') {
         this.autoplayBlocked = true;
         this.setState('paused', this.activeType);
@@ -1931,36 +1980,62 @@ class AdhanPlayerManager {
       }
       const errorMsg = err instanceof Error ? err.message : String(err);
       console.warn(`Failed loading audio url [${rawUrl}]:`, errorMsg);
-      this.handleUrlFailure(errorMsg);
+      this.handleUrlFailure(errorMsg, nonce, urlIndex);
       return 'fallback';
     }
   }
 
-  private handleUrlFailure(reason?: string) {
+  private handleUrlFailure(
+    reason?: string,
+    expectedNonce?: number,
+    expectedUrlIndex?: number
+  ) {
+    if (expectedNonce !== undefined && expectedNonce !== this.audioPlayNonce) {
+      return;
+    }
+    if (expectedUrlIndex !== undefined && expectedUrlIndex !== this.currentUrlIndex) {
+      return;
+    }
+    const attemptKey = `${this.audioPlayNonce}:${this.currentUrlIndex}`;
+    if (this.lastFailedAttemptKey === attemptKey) {
+      return;
+    }
+    this.lastFailedAttemptKey = attemptKey;
+
+    if (this.urlRetryTimeoutId !== null) {
+      window.clearTimeout(this.urlRetryTimeoutId);
+      this.urlRetryTimeoutId = null;
+    }
+
     this.currentUrlIndex++;
     if (this.currentUrlIndex < this.currentReciterUrls.length) {
-      const nextUrl = this.currentReciterUrls[this.currentUrlIndex];
-      const audioLabel = this.getActiveAudioLabel();
-      this.notifyError(
-        `تعذر تشغيل الرابط لـ (${audioLabel}). جاري التبديل للمرآة الاحتياطية تلقائياً...`,
-        false
+      const retryNonce = this.audioPlayNonce;
+      console.warn(
+        `Switching silently to backup audio mirror [${this.currentReciterUrls[this.currentUrlIndex]}] after:`,
+        reason || 'load failure'
       );
-      setTimeout(() => {
-        this.tryPlayCurrentUrl();
-      }, 300);
+      this.urlRetryTimeoutId = window.setTimeout(() => {
+        this.urlRetryTimeoutId = null;
+        if (retryNonce === this.audioPlayNonce) {
+          void this.tryPlayCurrentUrl();
+        }
+      }, 120);
     } else {
       const audioLabel = this.getActiveAudioLabel();
-      
-      if (this.activeType === 'dua') {
+      const currentType = this.activeType;
+
+      if (currentType === 'dua') {
         this.notifyError(
           `تعذّر تحميل ملف MP3 لدعاء الأذان. تم تفعيل النطق الصوتي العربي المباشر كبديل موثوق.`,
-          false
+          false,
+          currentType
         );
         this.speakDuaWithSpeechSynthesis();
-      } else if (this.activeType === 'adhkar') {
+      } else if (currentType === 'adhkar') {
         this.notifyError(
           `تعذّر تحميل الملف الصوتي لـ (${audioLabel}). تم تفعيل النطق الصوتي العربي المباشر كبديل موثوق.`,
-          false
+          false,
+          currentType
         );
         this.speakTextWithSpeechSynthesis(
           this.fallbackDhikrText ||
@@ -1970,7 +2045,8 @@ class AdhanPlayerManager {
       } else {
         this.notifyError(
           `تعذّر الاتصال بخوادم MP3 لـ (${audioLabel}). تم تشغيل الصوت النغمي المدمج كبديل فوري.`,
-          true
+          true,
+          currentType
         );
         this.fallbackToSynthesizer();
       }
@@ -2351,6 +2427,7 @@ class AdhanPlayerManager {
 
   public stop(): void {
     this.audioPlayNonce++;
+    this.lastFailedAttemptKey = null;
     this.salawatPlayNonce++;
     this.preAdhanPlayNonce++;
     this.iqamaPlayNonce++;
@@ -2358,6 +2435,10 @@ class AdhanPlayerManager {
     this.autoplayBlocked = false;
     this.qiyamOnEndedCallback = null;
     this.suppressNextAutoDua = false;
+    if (this.urlRetryTimeoutId !== null) {
+      window.clearTimeout(this.urlRetryTimeoutId);
+      this.urlRetryTimeoutId = null;
+    }
     if (this.autoDuaTimeoutId !== null) {
       window.clearTimeout(this.autoDuaTimeoutId);
       this.autoDuaTimeoutId = null;

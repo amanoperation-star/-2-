@@ -18,6 +18,7 @@ public final class BackgroundReminderScheduler {
     public static final String KEY_LAST_ADHAN_TARGET_MS = "last_adhan_target_epoch_ms";
     private static final String KEY_SALAWAT_NEXT_MS = "salawat_next_epoch_ms";
     private static final String KEY_SALAWAT_INTERVAL_MIN = "salawat_interval_mins";
+    private static final String KEY_SALAWAT_CONFIG_SIG = "salawat_config_sig";
     private static final String KEY_PERIODIC_NEXT_MS = "periodic_next_epoch_ms";
     private static final String KEY_PERIODIC_INTERVAL_MIN = "periodic_interval_mins";
     private static final String KEY_PERIODIC_CONFIG_SIG = "periodic_config_sig";
@@ -590,6 +591,10 @@ public final class BackgroundReminderScheduler {
                 triggerEpoch = maghribEpoch + (2L * nightDurationMs) / 3L;
             }
 
+            if (triggerEpoch < maghribEpoch || triggerEpoch >= fajrEpoch) {
+                continue;
+            }
+
             if (triggerEpoch > nowMs + 1000L && (matchedTriggerEpoch == 0L || triggerEpoch < matchedTriggerEpoch)) {
                 matchedTriggerEpoch = triggerEpoch;
             }
@@ -639,27 +644,78 @@ public final class BackgroundReminderScheduler {
         boolean meetingMode = audio != null && audio.optBoolean("meetingModeEnabled", false);
         boolean enabled = bg == null || bg.optBoolean("salawatEnabled", true);
         int intervalMins = bg != null ? Math.max(1, bg.optInt("salawatIntervalMinutes", 10)) : 10;
+        boolean quietEnabled = bg == null || bg.optBoolean("periodicQuietHoursEnabled", true);
+        String quietStart = bg != null ? bg.optString("periodicQuietStart", "23:00") : "23:00";
+        String quietEnd = bg != null ? bg.optString("periodicQuietEnd", "06:00") : "06:00";
+        boolean scheduleEnabled = bg != null && bg.optBoolean("salawatScheduleEnabled", false);
+        String schedStart = bg != null ? bg.optString("salawatStartTime", "07:00") : "07:00";
+        String schedEnd = bg != null ? bg.optString("salawatEndTime", "22:00") : "22:00";
 
+        SharedPreferences state = context.getSharedPreferences(STATE_PREFS, Context.MODE_PRIVATE);
         if (!enabled || meetingMode) {
-            SharedPreferences state = context.getSharedPreferences(STATE_PREFS, Context.MODE_PRIVATE);
-            state.edit().remove(KEY_SALAWAT_NEXT_MS).apply();
+            state.edit().remove(KEY_SALAWAT_NEXT_MS).remove(KEY_SALAWAT_CONFIG_SIG).apply();
             cancelAlarm(context, BackgroundAlarmReceiver.ACTION_SALAWAT_ALARM, REQ_SALAWAT);
             return;
         }
 
-        SharedPreferences state = context.getSharedPreferences(STATE_PREFS, Context.MODE_PRIVATE);
+        String configSig =
+            intervalMins
+                + "|"
+                + quietEnabled
+                + "|"
+                + quietStart
+                + "|"
+                + quietEnd
+                + "|"
+                + scheduleEnabled
+                + "|"
+                + schedStart
+                + "|"
+                + schedEnd;
+
         long now = System.currentTimeMillis();
         long savedNext = state.getLong(KEY_SALAWAT_NEXT_MS, 0L);
         int savedInterval = state.getInt(KEY_SALAWAT_INTERVAL_MIN, -1);
+        String savedSig = state.getString(KEY_SALAWAT_CONFIG_SIG, "");
 
         long nextTrigger;
-        if (!forceAdvance && savedInterval == intervalMins && savedNext > now + 5000L) {
+        boolean sigMatches = configSig.equals(savedSig) && savedInterval == intervalMins;
+        if (
+            !forceAdvance
+                && sigMatches
+                && savedNext > now + 2000L
+                && isSlotClockAligned(savedNext, intervalMins)
+                && isTimestampAllowedForSalawat(
+                    savedNext,
+                    quietEnabled,
+                    quietStart,
+                    quietEnd,
+                    scheduleEnabled,
+                    schedStart,
+                    schedEnd
+                )
+        ) {
             nextTrigger = savedNext;
         } else {
-            nextTrigger = now + intervalMins * 60_000L;
+            nextTrigger = computeNextSalawatSlotEpoch(
+                now,
+                intervalMins,
+                quietEnabled,
+                quietStart,
+                quietEnd,
+                scheduleEnabled,
+                schedStart,
+                schedEnd
+            );
+            if (nextTrigger <= now) {
+                state.edit().remove(KEY_SALAWAT_NEXT_MS).remove(KEY_SALAWAT_CONFIG_SIG).apply();
+                cancelAlarm(context, BackgroundAlarmReceiver.ACTION_SALAWAT_ALARM, REQ_SALAWAT);
+                return;
+            }
             state.edit()
                 .putLong(KEY_SALAWAT_NEXT_MS, nextTrigger)
                 .putInt(KEY_SALAWAT_INTERVAL_MIN, intervalMins)
+                .putString(KEY_SALAWAT_CONFIG_SIG, configSig)
                 .apply();
         }
 
@@ -675,6 +731,38 @@ public final class BackgroundReminderScheduler {
         AlarmManager am = (AlarmManager) context.getSystemService(Context.ALARM_SERVICE);
         if (am != null) {
             scheduleAllowWhileIdleFallback(am, nextTrigger, pi, canScheduleExactAlarms(context));
+        }
+    }
+
+    public static boolean isNowWithinSalawatAllowedHours(Context context) {
+        if (context == null) return true;
+        SharedPreferences widgetPrefs = context.getSharedPreferences(
+            PrayerWidgetHelper.PREFS_NAME,
+            Context.MODE_PRIVATE
+        );
+        String rawJson = widgetPrefs.getString(PrayerWidgetHelper.KEY_PAYLOAD_JSON, null);
+        if (rawJson == null || rawJson.isEmpty()) return true;
+        try {
+            JSONObject root = new JSONObject(rawJson);
+            JSONObject bg = root.optJSONObject("backgroundReminders");
+            if (bg == null) return true;
+            boolean quietEnabled = bg.optBoolean("periodicQuietHoursEnabled", true);
+            String quietStart = bg.optString("periodicQuietStart", "23:00");
+            String quietEnd = bg.optString("periodicQuietEnd", "06:00");
+            boolean scheduleEnabled = bg.optBoolean("salawatScheduleEnabled", false);
+            String schedStart = bg.optString("salawatStartTime", "07:00");
+            String schedEnd = bg.optString("salawatEndTime", "22:00");
+            return isTimestampAllowedForSalawat(
+                System.currentTimeMillis(),
+                quietEnabled,
+                quietStart,
+                quietEnd,
+                scheduleEnabled,
+                schedStart,
+                schedEnd
+            );
+        } catch (Exception ignored) {
+            return true;
         }
     }
 
@@ -767,6 +855,89 @@ public final class BackgroundReminderScheduler {
         } catch (Exception e) {
             return fallbackMins;
         }
+    }
+
+    private static boolean isSlotClockAligned(long epochMs, int intervalMins) {
+        int safeInterval = Math.max(1, intervalMins);
+        Calendar cal = Calendar.getInstance();
+        cal.setTimeInMillis(epochMs);
+        int mins = cal.get(Calendar.HOUR_OF_DAY) * 60 + cal.get(Calendar.MINUTE);
+        return (mins % safeInterval) == 0 && cal.get(Calendar.SECOND) == 0;
+    }
+
+    private static boolean isTimestampWithinTimeWindow(long epochMs, String startHHmm, String endHHmm) {
+        int startMin = parseHHmmMinutes(startHHmm, 7 * 60);
+        int endMin = parseHHmmMinutes(endHHmm, 22 * 60);
+        if (startMin == endMin) return true;
+        Calendar cal = Calendar.getInstance();
+        cal.setTimeInMillis(epochMs);
+        int currentMin = cal.get(Calendar.HOUR_OF_DAY) * 60 + cal.get(Calendar.MINUTE);
+        if (startMin > endMin) {
+            return currentMin >= startMin || currentMin < endMin;
+        }
+        return currentMin >= startMin && currentMin < endMin;
+    }
+
+    private static boolean isTimestampAllowedForSalawat(
+        long epochMs,
+        boolean quietEnabled,
+        String quietStart,
+        String quietEnd,
+        boolean scheduleEnabled,
+        String schedStart,
+        String schedEnd
+    ) {
+        if (quietEnabled && isTimestampWithinQuietHours(epochMs, quietStart, quietEnd)) {
+            return false;
+        }
+        if (scheduleEnabled && !isTimestampWithinTimeWindow(epochMs, schedStart, schedEnd)) {
+            return false;
+        }
+        return true;
+    }
+
+    private static long computeNextSalawatSlotEpoch(
+        long nowMs,
+        int intervalMins,
+        boolean quietEnabled,
+        String quietStart,
+        String quietEnd,
+        boolean scheduleEnabled,
+        String schedStart,
+        String schedEnd
+    ) {
+        int safeInterval = Math.max(1, intervalMins);
+        Calendar cal = Calendar.getInstance();
+        cal.setTimeInMillis(nowMs);
+        cal.set(Calendar.SECOND, 0);
+        cal.set(Calendar.MILLISECOND, 0);
+        int totalMins = cal.get(Calendar.HOUR_OF_DAY) * 60 + cal.get(Calendar.MINUTE);
+        int nextAlignedMins = ((totalMins / safeInterval) + 1) * safeInterval;
+        cal.add(Calendar.MINUTE, nextAlignedMins - totalMins);
+        if (cal.getTimeInMillis() <= nowMs + 2000L) {
+            cal.add(Calendar.MINUTE, safeInterval);
+        }
+
+        int maxSteps = (24 * 60 / safeInterval) * 2 + 5;
+        for (int i = 0; i < maxSteps; i++) {
+            long candidate = cal.getTimeInMillis();
+            if (
+                candidate > nowMs + 2000L
+                    && isTimestampAllowedForSalawat(
+                        candidate,
+                        quietEnabled,
+                        quietStart,
+                        quietEnd,
+                        scheduleEnabled,
+                        schedStart,
+                        schedEnd
+                    )
+            ) {
+                return candidate;
+            }
+            cal.add(Calendar.MINUTE, safeInterval);
+        }
+        return 0L;
     }
 
     private static boolean isTimestampWithinQuietHours(long epochMs, String startHHmm, String endHHmm) {

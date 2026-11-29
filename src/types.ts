@@ -113,6 +113,9 @@ export interface UserSettings {
   salawatEnabled?: boolean;
   salawatIntervalMinutes?: 5 | 10 | 15 | 30 | 60;
   salawatVoiceMode?: 'rotate' | 'mishary' | 'dosari' | 'muaiqly' | 'naqshabandi' | 'naqshabandi_radio';
+  salawatScheduleEnabled?: boolean;
+  salawatStartTime?: string; // e.g. "07:00"
+  salawatEndTime?: string; // e.g. "22:00"
   customBackgroundImage?: string;
   // وضع الثلث الأخير من الليل (قيام الليل والتهجد والاستغفار بالأسحار)
   lastThirdNightEnabled?: boolean;

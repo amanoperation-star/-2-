@@ -490,6 +490,9 @@ export const PrayerTimesCard: React.FC<PrayerTimesCardProps> = ({
       onStateChange: (state, type) => {
         setPlayerState(state);
         setActiveAudioType(type);
+        if (state === 'playing' || state === 'idle') {
+          setErrorMessage((prev) => (prev && !prev.isFatal ? null : prev));
+        }
       },
       onProgress: (current, duration, percentage) => {
         setAudioCurrentTime(current);

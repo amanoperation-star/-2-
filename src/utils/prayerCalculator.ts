@@ -303,3 +303,99 @@ export function calculateNightThirds(
     nightProgressPercent,
   };
 }
+
+export function calculateNightStartEpochMs(params: {
+  now: Date;
+  todayMaghribStr: string;
+  todayFajrStr: string;
+  nextFajrStr: string;
+  mode?: 'astronomical' | 'before_fajr' | 'custom';
+  customTimeStr?: string;
+  beforeFajrMinutes?: number;
+}): { startEpochMs: number; fajrEpochMs: number; maghribEpochMs: number } | null {
+  const {
+    now,
+    todayMaghribStr,
+    todayFajrStr,
+    nextFajrStr,
+    mode = 'astronomical',
+    customTimeStr = '03:00',
+    beforeFajrMinutes = 30,
+  } = params;
+
+  const [mH, mM] = (todayMaghribStr || '18:00').split(':').map(Number);
+  const [tfH, tfM] = (todayFajrStr || '05:00').split(':').map(Number);
+  const [nfH, nfM] = (nextFajrStr || todayFajrStr || '05:00').split(':').map(Number);
+  if ([mH, mM, tfH, tfM, nfH, nfM].some((v) => !Number.isFinite(v))) {
+    return null;
+  }
+
+  const nowMins = now.getHours() * 60 + now.getMinutes();
+  const todayFajrMins = tfH * 60 + tfM;
+  const isPreFajrEarlyMorning = nowMins < todayFajrMins;
+
+  const maghribDate = new Date(
+    now.getFullYear(),
+    now.getMonth(),
+    now.getDate() + (isPreFajrEarlyMorning ? -1 : 0),
+    mH,
+    mM,
+    0,
+    0
+  );
+  const fajrDate = new Date(
+    now.getFullYear(),
+    now.getMonth(),
+    now.getDate() + (isPreFajrEarlyMorning ? 0 : 1),
+    isPreFajrEarlyMorning ? tfH : nfH,
+    isPreFajrEarlyMorning ? tfM : nfM,
+    0,
+    0
+  );
+
+  const maghribEpochMs = maghribDate.getTime();
+  const fajrEpochMs = fajrDate.getTime();
+  if (fajrEpochMs <= maghribEpochMs) {
+    return null;
+  }
+
+  const totalNightMinutes = Math.round((fajrEpochMs - maghribEpochMs) / 60_000);
+  const oneThirdMinutes = Math.round(totalNightMinutes / 3);
+  let startEpochMs = fajrEpochMs - oneThirdMinutes * 60_000;
+
+  if (mode === 'before_fajr') {
+    const clampedBeforeFajr = Math.min(
+      Math.max(5, Math.round(beforeFajrMinutes || 30)),
+      Math.max(5, totalNightMinutes - 5)
+    );
+    startEpochMs = fajrEpochMs - clampedBeforeFajr * 60_000;
+  } else if (mode === 'custom' && customTimeStr && customTimeStr.includes(':')) {
+    const [cH, cM] = customTimeStr.split(':').map(Number);
+    if (!Number.isFinite(cH) || !Number.isFinite(cM)) {
+      return null;
+    }
+    const customDate = new Date(
+      maghribDate.getFullYear(),
+      maghribDate.getMonth(),
+      maghribDate.getDate(),
+      cH,
+      cM,
+      0,
+      0
+    );
+    let customEpoch = customDate.getTime();
+    if (customEpoch < maghribEpochMs) {
+      customEpoch += 24 * 60 * 60_000;
+    }
+    if (customEpoch >= fajrEpochMs) {
+      return null;
+    }
+    startEpochMs = customEpoch;
+  }
+
+  return {
+    startEpochMs,
+    fajrEpochMs,
+    maghribEpochMs,
+  };
+}

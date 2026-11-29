@@ -203,6 +203,9 @@ export interface WidgetBridgePayload {
     salawatEnabled: boolean;
     salawatIntervalMinutes: number;
     salawatVoiceMode: string;
+    salawatScheduleEnabled: boolean;
+    salawatStartTime: string;
+    salawatEndTime: string;
     periodicReminderEnabled: boolean;
     periodicReminderInterval: number;
     periodicReminderContentType: PeriodicReminderContentFilter;
@@ -845,6 +848,9 @@ export function buildWidgetBridgePayload(params: {
       salawatEnabled: settings.salawatEnabled ?? true,
       salawatIntervalMinutes: settings.salawatIntervalMinutes ?? 10,
       salawatVoiceMode: settings.salawatVoiceMode || 'rotate',
+      salawatScheduleEnabled: Boolean(settings.salawatScheduleEnabled),
+      salawatStartTime: settings.salawatStartTime || '07:00',
+      salawatEndTime: settings.salawatEndTime || '22:00',
       periodicReminderEnabled: settings.periodicReminderEnabled ?? true,
       periodicReminderInterval: settings.periodicReminderInterval ?? 15,
       periodicReminderContentType: settings.periodicReminderContentType || 'both',

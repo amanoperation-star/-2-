@@ -464,7 +464,15 @@ public class BackgroundAlarmReceiver extends BroadcastReceiver {
             BackgroundReminderScheduler.scheduleNextSalawat(context);
         }
 
-        if (!isTest && (!enabled || meetingMode || isQuietModeSuppressingGeneral(root, System.currentTimeMillis()))) {
+        if (
+            !isTest
+                && (
+                    !enabled
+                        || meetingMode
+                        || isQuietModeSuppressingGeneral(root, System.currentTimeMillis())
+                        || !BackgroundReminderScheduler.isNowWithinSalawatAllowedHours(context)
+                )
+        ) {
             return;
         }
 
@@ -962,6 +970,10 @@ public class BackgroundAlarmReceiver extends BroadcastReceiver {
         long targetEpochMs = intent.getLongExtra("target_epoch_ms", 0L);
         String fajrTime12 = intent.getStringExtra("fajr_time12");
         if (!isTest && targetEpochMs > 0L) {
+            long nowMs = System.currentTimeMillis();
+            if (nowMs < targetEpochMs - 60_000L || nowMs - targetEpochMs > 10 * 60_000L) {
+                return;
+            }
             SharedPreferences statePrefs = context.getSharedPreferences(
                 BackgroundReminderScheduler.STATE_PREFS,
                 Context.MODE_PRIVATE

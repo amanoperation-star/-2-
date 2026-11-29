@@ -476,6 +476,7 @@ export const LastThirdNightModal: React.FC<LastThirdNightModalProps> = ({
     orderedMushafSurahs.find((s) => s.id === selectedSurahId) || orderedMushafSurahs[0];
 
   // Auto-entry & Sahar alerts state
+  const lastThirdAlertsEnabled = settings.lastThirdNightEnabled ?? true;
   const autoOpenEnabled = settings.lastThirdAutoOpen ?? false;
   const witrEnabled = settings.witrReminderEnabled ?? true;
   const witrMinutes = settings.witrReminderMinutes || 20;
@@ -809,12 +810,18 @@ export const LastThirdNightModal: React.FC<LastThirdNightModalProps> = ({
                     <span className="text-slate-500">·</span>
                     <span
                       className={
-                        liveNightInfo.isLastThirdNow
-                          ? 'font-bold text-[#10B981]'
-                          : 'text-slate-300 font-semibold'
+                        !lastThirdAlertsEnabled
+                          ? 'text-rose-300 font-bold'
+                          : liveNightInfo.isLastThirdNow
+                            ? 'font-bold text-[#10B981]'
+                            : 'text-slate-300 font-semibold'
                       }
                     >
-                      {liveNightInfo.isLastThirdNow ? 'نشط الآن' : 'مُجدوَل'}
+                      {!lastThirdAlertsEnabled
+                        ? 'متوقف'
+                        : liveNightInfo.isLastThirdNow
+                          ? 'نشط الآن'
+                          : 'مُجدوَل'}
                     </span>
                   </div>
                 </div>
@@ -978,10 +985,39 @@ export const LastThirdNightModal: React.FC<LastThirdNightModalProps> = ({
                   </div>
                 )}
 
-                {/* Auto-Open & Recitation Link Row */}
+                {/* Enable/Disable Last Third Start Alert */}
                 <div
                   style={{ backgroundColor: innerBg }}
                   className="flex items-center justify-between gap-4 p-3.5 rounded-xl border border-[#D4AF37]/20"
+                >
+                  <div className="space-y-0.5 text-right">
+                    <div className="text-xs sm:text-sm font-bold text-white">
+                      تفعيل تنبيه وتلاوة بداية الثلث الأخير في الموعد المحدد فقط
+                    </div>
+                    <p className="text-[11px] sm:text-xs text-slate-400">
+                      {lastThirdAlertsEnabled
+                        ? `يعمل تلقائياً عند الساعة ${liveNightInfo.startTimeStr} فقط ولن يعمل قبلها أو بعدها`
+                        : 'متوقف حالياً — لن يعمل التنبيه أو التلاوة تلقائياً'}
+                    </p>
+                  </div>
+                  <ToggleSwitch
+                    checked={lastThirdAlertsEnabled}
+                    inactiveBg={cardBg}
+                    onChange={(checked) =>
+                      onUpdateSettings?.({
+                        lastThirdNightEnabled: checked,
+                      })
+                    }
+                    label="تفعيل تنبيه وتلاوة بداية الثلث الأخير"
+                  />
+                </div>
+
+                {/* Auto-Open & Recitation Link Row */}
+                <div
+                  style={{ backgroundColor: innerBg }}
+                  className={`flex items-center justify-between gap-4 p-3.5 rounded-xl border border-[#D4AF37]/20 ${
+                    lastThirdAlertsEnabled ? '' : 'opacity-50 pointer-events-none'
+                  }`}
                 >
                   <div className="space-y-0.5 text-right">
                     <div className="text-xs sm:text-sm font-bold text-white">

@@ -66,7 +66,9 @@ import { loadFastingPreferences, saveFastingPreferences } from './utils/fastingC
 import { backgroundService } from './utils/backgroundService';
 import {
   getNextTimeAfterPeriodicQuietHours,
+  getSalawatSlotInfo,
   isWithinPeriodicQuietHours,
+  isWithinTimeWindow,
 } from './utils/periodicQuietHours';
 import { useTvRemoteNavigation } from './hooks/useTvRemoteNavigation';
 import {
@@ -111,6 +113,7 @@ import { CityLocation, UserSettings, PrayerTimeData, AppThemeId, PrayerName, Cal
 import {
   CITIES,
   applyPrayerTimeOffsets,
+  calculateNightStartEpochMs,
   calculateNightThirds,
   calculatePrayerTimes,
 } from './utils/prayerCalculator';
@@ -436,6 +439,14 @@ export default function App() {
       const valid = ['rotate', 'mishary', 'dosari', 'muaiqly', 'naqshabandi', 'naqshabandi_radio'];
       return (saved && valid.includes(saved) ? saved : 'rotate') as UserSettings['salawatVoiceMode'];
     })(),
+    salawatScheduleEnabled:
+      typeof window !== 'undefined' && localStorage.getItem('salawat_schedule_enabled') !== null
+        ? localStorage.getItem('salawat_schedule_enabled') === 'true'
+        : false,
+    salawatStartTime:
+      (typeof window !== 'undefined' ? localStorage.getItem('salawat_start_time') : '07:00') || '07:00',
+    salawatEndTime:
+      (typeof window !== 'undefined' ? localStorage.getItem('salawat_end_time') : '22:00') || '22:00',
     lastThirdNightEnabled:
       typeof window !== 'undefined' && localStorage.getItem('last_third_night_enabled') !== null
         ? localStorage.getItem('last_third_night_enabled') === 'true'
@@ -798,6 +809,8 @@ export default function App() {
   } | null>(null);
 
   const appMountedAtRef = React.useRef<number>(Date.now());
+  const salawatConfigUpdatedAtRef = React.useRef<number>(0);
+  const lastThirdConfigUpdatedAtRef = React.useRef<number>(0);
   const [globalSilentMeetingAlert, setGlobalSilentMeetingAlert] = useState<{
     prayerNameAr: string;
     timeStr: string;
@@ -1942,26 +1955,62 @@ export default function App() {
     settings.volume,
   ]);
 
-  // Periodic Salawat upon the Prophet (ﷺ) audio & notification scheduler (every N minutes)
+  // Periodic Salawat upon the Prophet (ﷺ) audio & notification scheduler (strictly on configured intervals & allowed hours)
   useEffect(() => {
     if (!settings.salawatEnabled || settings.meetingModeEnabled) return;
     const intervalMinutes = settings.salawatIntervalMinutes ?? 10;
-    const intervalMs = Math.max(1, intervalMinutes) * 60 * 1000;
-    let lastSalawatFiredAt = Date.now();
+    const quietEnabled = settings.periodicQuietHoursEnabled ?? true;
+    const quietStart = settings.periodicQuietStart || '23:00';
+    const quietEnd = settings.periodicQuietEnd || '06:00';
+    const scheduleEnabled = Boolean(settings.salawatScheduleEnabled);
+    const scheduleStart = settings.salawatStartTime || '07:00';
+    const scheduleEnd = settings.salawatEndTime || '22:00';
 
     const maybeTriggerSalawat = () => {
-      const nowMs = Date.now();
-      if (nowMs - lastSalawatFiredAt < intervalMs) return;
-      if (shouldSuppressGeneralNotification(loadQuietModeState(), new Date(nowMs))) {
-        lastSalawatFiredAt = nowMs;
+      const now = new Date();
+      const nowMs = now.getTime();
+
+      if (quietEnabled && isWithinPeriodicQuietHours(now, quietStart, quietEnd)) {
         return;
+      }
+      if (scheduleEnabled && !isWithinTimeWindow(now, scheduleStart, scheduleEnd)) {
+        return;
+      }
+      if (shouldSuppressGeneralNotification(loadQuietModeState(), now)) {
+        return;
+      }
+
+      const { slotEpochMs, slotKey } = getSalawatSlotInfo(now, intervalMinutes);
+      const isWarmSession = nowMs - appMountedAtRef.current > 5000;
+      const maxCatchupMs = isWarmSession ? 45_000 : 10_000;
+
+      if (nowMs < slotEpochMs - 250 || nowMs - slotEpochMs > maxCatchupMs) {
+        return;
+      }
+      if (
+        salawatConfigUpdatedAtRef.current > 0 &&
+        slotEpochMs < salawatConfigUpdatedAtRef.current
+      ) {
+        return;
+      }
+
+      try {
+        if (localStorage.getItem('mihrab_salawat_last_slot_v1') === slotKey) {
+          return;
+        }
+      } catch {
+        // ignore storage errors
       }
 
       const spokenProfile = adhanPlayer.playSalawat(settings.salawatVoiceMode || 'rotate', {
         isAutoTrigger: true,
       });
       if (spokenProfile) {
-        lastSalawatFiredAt = nowMs;
+        try {
+          localStorage.setItem('mihrab_salawat_last_slot_v1', slotKey);
+        } catch {
+          // ignore storage errors
+        }
         setActiveSalawatToast(spokenProfile);
         void backgroundService.sendSalawatNotification(
           spokenProfile.nameAr,
@@ -1971,7 +2020,8 @@ export default function App() {
       }
     };
 
-    const timer = window.setInterval(maybeTriggerSalawat, Math.min(15000, intervalMs));
+    maybeTriggerSalawat();
+    const timer = window.setInterval(maybeTriggerSalawat, 1000);
     const onVisibilityOrFocus = () => {
       if (typeof document !== 'undefined' && !document.hidden) {
         maybeTriggerSalawat();
@@ -1989,13 +2039,20 @@ export default function App() {
     settings.salawatEnabled,
     settings.salawatIntervalMinutes,
     settings.salawatVoiceMode,
+    settings.salawatScheduleEnabled,
+    settings.salawatStartTime,
+    settings.salawatEndTime,
+    settings.periodicQuietHoursEnabled,
+    settings.periodicQuietStart,
+    settings.periodicQuietEnd,
     settings.meetingModeEnabled,
   ]);
 
-  // Global Last Third of the Night, Witr, and Suhoor monitor (works regardless of active tab)
+  // Global Last Third of the Night, Witr, and Suhoor monitor (fires strictly at the configured start time)
   useEffect(() => {
     const checkGlobalLastThirdEntry = () => {
       const now = new Date();
+      const nowMs = now.getTime();
       const nowMins = now.getHours() * 60 + now.getMinutes();
       const [fajrH, fajrM] = (prayerTimes.fajr || '05:00').split(':').map(Number);
       const todayFajrMins = (fajrH || 0) * 60 + (fajrM || 0);
@@ -2017,20 +2074,44 @@ export default function App() {
       }
 
       const activeMode = settings.lastThirdNightMode || 'astronomical';
+      const customTime = settings.lastThirdNightCustomTime || '03:00';
+      const beforeFajrMins = settings.lastThirdBeforeFajrMinutes || 30;
+
       const nightThirds = calculateNightThirds(
         prayerTimes.maghrib,
         nextFajrStr,
         now,
         activeMode,
-        settings.lastThirdNightCustomTime || '03:00',
-        settings.lastThirdBeforeFajrMinutes || 30
+        customTime,
+        beforeFajrMins
       );
+
+      const nightWindow = calculateNightStartEpochMs({
+        now,
+        todayMaghribStr: prayerTimes.maghrib,
+        todayFajrStr: prayerTimes.fajr,
+        nextFajrStr,
+        mode: activeMode,
+        customTimeStr: customTime,
+        beforeFajrMinutes: beforeFajrMins,
+      });
 
       const isQuietNow = shouldSuppressGeneralNotification(loadQuietModeState(), now);
       const nightCycleKey = `${now.toDateString()}-${nextFajrStr}`;
 
-      // 1. Last Third of the Night Entry (custom/before_fajr/astronomical)
-      if (settings.lastThirdNightEnabled !== false && nightThirds.isLastThirdNow) {
+      // 1. Last Third of the Night Entry — strictly when configured start time arrives (never hours later)
+      if (
+        settings.lastThirdNightEnabled !== false &&
+        nightWindow !== null &&
+        nowMs >= nightWindow.startEpochMs - 250 &&
+        nowMs < nightWindow.fajrEpochMs &&
+        isEventDueInWindow(nowMs, nightWindow.startEpochMs, appMountedAtRef.current)
+      ) {
+        const editedAfterSlotPassed =
+          lastThirdConfigUpdatedAtRef.current > 0 &&
+          nowMs - lastThirdConfigUpdatedAtRef.current < 180_000 &&
+          nightWindow.startEpochMs < lastThirdConfigUpdatedAtRef.current - 5_000;
+
         const triggerKey = `${nightCycleKey}|${activeMode}|${nightThirds.startTimeStr}`;
         let alreadyTriggered = false;
         try {
@@ -2040,7 +2121,7 @@ export default function App() {
           alreadyTriggered = false;
         }
 
-        if (!alreadyTriggered && !isQuietNow) {
+        if (!editedAfterSlotPassed && !alreadyTriggered && !isQuietNow) {
           try {
             localStorage.setItem('last_third_auto_triggered_night_key', triggerKey);
           } catch {
@@ -2165,7 +2246,7 @@ export default function App() {
     };
 
     checkGlobalLastThirdEntry();
-    const timer = window.setInterval(checkGlobalLastThirdEntry, 5000);
+    const timer = window.setInterval(checkGlobalLastThirdEntry, 1000);
     window.addEventListener('focus', checkGlobalLastThirdEntry);
     return () => {
       window.clearInterval(timer);
@@ -2468,6 +2549,21 @@ export default function App() {
       if (typeof newSettings.periodicReminderSoundEnabled === 'boolean') {
         localStorage.setItem('periodic_reminder_sound_enabled', String(newSettings.periodicReminderSoundEnabled));
       }
+      const salawatScheduleChanged =
+        (typeof newSettings.salawatEnabled === 'boolean' &&
+          newSettings.salawatEnabled !== settings.salawatEnabled) ||
+        (newSettings.salawatIntervalMinutes !== undefined &&
+          newSettings.salawatIntervalMinutes !== settings.salawatIntervalMinutes) ||
+        (typeof newSettings.salawatScheduleEnabled === 'boolean' &&
+          newSettings.salawatScheduleEnabled !== settings.salawatScheduleEnabled) ||
+        (newSettings.salawatStartTime !== undefined &&
+          newSettings.salawatStartTime !== settings.salawatStartTime) ||
+        (newSettings.salawatEndTime !== undefined &&
+          newSettings.salawatEndTime !== settings.salawatEndTime);
+
+      if (salawatScheduleChanged) {
+        salawatConfigUpdatedAtRef.current = Date.now();
+      }
       if (typeof newSettings.salawatEnabled === 'boolean') {
         localStorage.setItem('salawat_enabled', String(newSettings.salawatEnabled));
       }
@@ -2476,6 +2572,15 @@ export default function App() {
       }
       if (newSettings.salawatVoiceMode) {
         localStorage.setItem('salawat_voice_mode', newSettings.salawatVoiceMode);
+      }
+      if (typeof newSettings.salawatScheduleEnabled === 'boolean') {
+        localStorage.setItem('salawat_schedule_enabled', String(newSettings.salawatScheduleEnabled));
+      }
+      if (newSettings.salawatStartTime) {
+        localStorage.setItem('salawat_start_time', newSettings.salawatStartTime);
+      }
+      if (newSettings.salawatEndTime) {
+        localStorage.setItem('salawat_end_time', newSettings.salawatEndTime);
       }
       if (typeof newSettings.preAdhanReminderMinutes === 'number') {
         localStorage.setItem('pre_adhan_reminder_minutes', String(newSettings.preAdhanReminderMinutes));
@@ -2530,6 +2635,16 @@ export default function App() {
       if (newSettings.theme) {
         saveThemePreference(normalizeThemeId(newSettings.theme));
       }
+      const lastThirdScheduleChanged =
+        (typeof newSettings.lastThirdNightEnabled === 'boolean' &&
+          newSettings.lastThirdNightEnabled !== settings.lastThirdNightEnabled) ||
+        (newSettings.lastThirdNightMode !== undefined &&
+          newSettings.lastThirdNightMode !== settings.lastThirdNightMode) ||
+        (newSettings.lastThirdBeforeFajrMinutes !== undefined &&
+          newSettings.lastThirdBeforeFajrMinutes !== settings.lastThirdBeforeFajrMinutes) ||
+        (newSettings.lastThirdNightCustomTime !== undefined &&
+          newSettings.lastThirdNightCustomTime !== settings.lastThirdNightCustomTime);
+
       if (typeof newSettings.lastThirdNightEnabled === 'boolean') {
         localStorage.setItem('last_third_night_enabled', String(newSettings.lastThirdNightEnabled));
       }
@@ -2542,12 +2657,8 @@ export default function App() {
       if (newSettings.lastThirdNightCustomTime) {
         localStorage.setItem('last_third_night_custom_time', newSettings.lastThirdNightCustomTime);
       }
-      if (
-        newSettings.lastThirdNightMode !== undefined ||
-        newSettings.lastThirdBeforeFajrMinutes !== undefined ||
-        newSettings.lastThirdNightCustomTime !== undefined ||
-        newSettings.lastThirdNightEnabled === true
-      ) {
+      if (lastThirdScheduleChanged) {
+        lastThirdConfigUpdatedAtRef.current = Date.now();
         localStorage.removeItem('last_third_auto_triggered_night_key');
         window.dispatchEvent(new CustomEvent('mihrab_last_third_schedule_updated'));
       }

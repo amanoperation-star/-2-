@@ -88,6 +88,7 @@ import {
 import {
   formatQuietTime12Ar,
   isWithinPeriodicQuietHours,
+  isWithinTimeWindow,
 } from '../utils/periodicQuietHours';
 import { LIVE_BACKGROUNDS } from '../utils/backgroundsData';
 import { APP_THEMES, evaluateAutoThemePeriod, normalizeThemeId } from '../utils/themesData';
@@ -277,6 +278,15 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       ? settings.salawatVoiceMode
       : 'rotate'
   );
+  const [salawatScheduleEnabled, setSalawatScheduleEnabled] = useState<boolean>(
+    Boolean(settings.salawatScheduleEnabled)
+  );
+  const [salawatStartTime, setSalawatStartTime] = useState<string>(
+    settings.salawatStartTime || '07:00'
+  );
+  const [salawatEndTime, setSalawatEndTime] = useState<string>(
+    settings.salawatEndTime || '22:00'
+  );
   const [preAdhanVoiceMode, setPreAdhanVoiceMode] = useState<
     'rotate' | 'mishary' | 'dosari' | 'muaiqly' | 'minshawi' | 'abdulbasit' | 'qatami'
   >(
@@ -290,6 +300,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [previewingPreAdhanId, setPreviewingPreAdhanId] = useState<string | null>(null);
   const [previewingSalawatId, setPreviewingSalawatId] = useState<string | null>(null);
   const [salawatErrorMsg, setSalawatErrorMsg] = useState<string | null>(null);
+  const [adhkarErrorMsg, setAdhkarErrorMsg] = useState<string | null>(null);
 
   // Iqama Voice & Auto-Play State
   const [iqamaAutoPlayEnabled, setIqamaAutoPlayEnabled] = useState<boolean>(settings.iqamaAutoPlayEnabled ?? true);
@@ -402,9 +413,22 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         if ((st !== 'playing' && st !== 'loading') || type !== 'adhkar') {
           setPreviewingAdhkarPeriod(null);
         }
+        if (st === 'playing' || st === 'idle') {
+          if (type === 'salawat' || st === 'idle') {
+            setSalawatErrorMsg(null);
+          }
+          if (type === 'adhkar' || st === 'idle') {
+            setAdhkarErrorMsg(null);
+          }
+        }
       },
-      onError: (msg) => {
-        setSalawatErrorMsg(msg);
+      onError: (msg, _isFatal, type) => {
+        const errType = type ?? adhanPlayer.getActiveType();
+        if (errType === 'salawat') {
+          setSalawatErrorMsg(msg);
+        } else if (errType === 'adhkar') {
+          setAdhkarErrorMsg(msg);
+        }
       },
       onUnlocked: () => setIsAudioUnlocked(true),
     });
@@ -441,6 +465,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   useEffect(() => {
     if (isOpen) {
       setActiveSettingsTab(initialTab || 'general');
+      setSalawatErrorMsg(null);
+      setAdhkarErrorMsg(null);
       const s = settingsRef.current;
       const loc = currentLocationRef.current;
       setSelectedBgId(s.activeBackgroundId || 'makkah_live');
@@ -523,6 +549,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           ? s.salawatVoiceMode
           : 'rotate'
       );
+      setSalawatScheduleEnabled(Boolean(s.salawatScheduleEnabled));
+      setSalawatStartTime(s.salawatStartTime || '07:00');
+      setSalawatEndTime(s.salawatEndTime || '22:00');
       setPreAdhanVoiceMode(
         s.preAdhanVoiceMode &&
           ['rotate', 'mishary', 'dosari', 'muaiqly', 'minshawi', 'abdulbasit', 'qatami'].includes(
@@ -656,6 +685,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       reciterId ||
       (period === 'evening' ? selectedEveningAdhkarReciter : selectedMorningAdhkarReciter);
 
+    setAdhkarErrorMsg(null);
     if (
       (playerState === 'playing' || playerState === 'loading') &&
       activeAudioType === 'adhkar' &&
@@ -906,6 +936,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       salawatEnabled,
       salawatIntervalMinutes: salawatInterval,
       salawatVoiceMode,
+      salawatScheduleEnabled,
+      salawatStartTime,
+      salawatEndTime,
       cityId: chosenCity.id,
       lastThirdNightEnabled: lastThirdEnabled,
       lastThirdNightMode: lastThirdMode,
@@ -1645,6 +1678,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               <span>استعادة الافتراضي</span>
             </button>
           </div>
+
+          {adhkarErrorMsg && (
+            <div className="p-3 rounded-xl bg-amber-950/70 border border-amber-500/40 text-amber-200 text-xs text-right">
+              {adhkarErrorMsg}
+            </div>
+          )}
 
           {/* Morning & Evening Schedule Grid */}
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -5308,6 +5347,97 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   );
                 })}
               </div>
+            </div>
+
+            {/* Salawat Active Time Window + Night Quiet Hours Compliance */}
+            <div className="p-3.5 rounded-xl bg-[#041814] border border-[#e5b869]/25 space-y-3">
+              <div className="flex items-center justify-between gap-3">
+                <label className="relative inline-flex items-center cursor-pointer shrink-0">
+                  <input
+                    type="checkbox"
+                    checked={salawatScheduleEnabled}
+                    onChange={(e) => {
+                      const checked = e.target.checked;
+                      setSalawatScheduleEnabled(checked);
+                      onUpdateSettings({ salawatScheduleEnabled: checked });
+                    }}
+                    className="sr-only peer"
+                  />
+                  <div className="w-11 h-6 bg-slate-800 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full rtl:peer-checked:after:-translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:start-[2px] after:bg-white after:border-slate-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-gradient-to-r peer-checked:from-[#fbbf24] peer-checked:to-emerald-500"></div>
+                </label>
+                <div className="text-right">
+                  <div className="text-xs sm:text-sm text-slate-100 font-bold">
+                    تحديد ساعات عمل مخصصة للصلاة على النبي ﷺ
+                  </div>
+                  <span className="text-[11px] text-slate-400 block mt-0.5">
+                    {salawatScheduleEnabled
+                      ? `يعمل فقط من ${formatQuietTime12Ar(salawatStartTime)} إلى ${formatQuietTime12Ar(salawatEndTime)} على رأس كل ${salawatInterval} د`
+                      : periodicQuietHoursEnabled
+                        ? `يتوقف تلقائياً أثناء فترة الهدوء الليلية (${formatQuietTime12Ar(periodicQuietStart)} – ${formatQuietTime12Ar(periodicQuietEnd)})`
+                        : 'يعمل في أوقاته المحددة بالساعة الدقيقة'}
+                  </span>
+                </div>
+              </div>
+
+              {salawatScheduleEnabled && (
+                <div className="space-y-2.5 pt-2 border-t border-[#e5b869]/15">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <label className="flex items-center justify-between gap-2 p-2.5 rounded-xl bg-[#02120e] border border-[#e5b869]/20">
+                      <input
+                        type="time"
+                        dir="ltr"
+                        value={salawatStartTime}
+                        onChange={(e) => {
+                          const val = e.target.value || '07:00';
+                          setSalawatStartTime(val);
+                          onUpdateSettings({ salawatStartTime: val });
+                        }}
+                        className="bg-[#06261f] border border-[#e5b869]/35 rounded-lg px-2.5 py-1.5 text-xs font-mono font-bold text-[#fbbf24] tabular-nums focus:outline-none focus:border-[#fbbf24]"
+                      />
+                      <span className="text-xs font-bold text-slate-200">يبدأ من الساعة</span>
+                    </label>
+
+                    <label className="flex items-center justify-between gap-2 p-2.5 rounded-xl bg-[#02120e] border border-[#e5b869]/20">
+                      <input
+                        type="time"
+                        dir="ltr"
+                        value={salawatEndTime}
+                        onChange={(e) => {
+                          const val = e.target.value || '22:00';
+                          setSalawatEndTime(val);
+                          onUpdateSettings({ salawatEndTime: val });
+                        }}
+                        className="bg-[#06261f] border border-[#e5b869]/35 rounded-lg px-2.5 py-1.5 text-xs font-mono font-bold text-[#fbbf24] tabular-nums focus:outline-none focus:border-[#fbbf24]"
+                      />
+                      <span className="text-xs font-bold text-slate-200">وينتهي الساعة</span>
+                    </label>
+                  </div>
+
+                  <div className="text-[11px] text-slate-300 flex items-center justify-between flex-wrap gap-2 tabular-nums">
+                    <span
+                      className={
+                        isWithinTimeWindow(new Date(), salawatStartTime, salawatEndTime) &&
+                        !(
+                          periodicQuietHoursEnabled &&
+                          isWithinPeriodicQuietHours(new Date(), periodicQuietStart, periodicQuietEnd)
+                        )
+                          ? 'text-emerald-300 font-semibold'
+                          : 'text-amber-300 font-semibold'
+                      }
+                    >
+                      {periodicQuietHoursEnabled &&
+                      isWithinPeriodicQuietHours(new Date(), periodicQuietStart, periodicQuietEnd)
+                        ? 'متوقف الآن — ضمن فترة الهدوء الليلية'
+                        : isWithinTimeWindow(new Date(), salawatStartTime, salawatEndTime)
+                          ? 'نشط الآن ضمن الوقت المحدد'
+                          : 'متوقف الآن — خارج الساعات المحددة'}
+                    </span>
+                    <span>
+                      من {formatQuietTime12Ar(salawatStartTime)} إلى {formatQuietTime12Ar(salawatEndTime)}
+                    </span>
+                  </div>
+                </div>
+              )}
             </div>
 
             {/* Sheikh Voice Selection (Auto-Rotate + Specific Sheikhs with Inline Preview) */}
