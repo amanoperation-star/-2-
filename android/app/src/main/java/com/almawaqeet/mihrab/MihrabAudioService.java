@@ -59,6 +59,22 @@ public class MihrabAudioService extends Service {
             return START_NOT_STICKY;
         }
 
+        if (ACTION_PLAY_SALAWAT.equals(action)) {
+            boolean forceRestart = intent.getBooleanExtra("force_restart", false);
+            boolean alreadyPlayingSalawat = false;
+            try {
+                alreadyPlayingSalawat =
+                    mediaPlayer != null
+                        && mediaPlayer.isPlaying()
+                        && "salawat".equals(currentMode);
+            } catch (Exception ignored) {
+                alreadyPlayingSalawat = false;
+            }
+            if (alreadyPlayingSalawat && !forceRestart) {
+                return START_NOT_STICKY;
+            }
+        }
+
         activePlaybackToken++;
         mainHandler.removeCallbacksAndMessages(null);
         stopSafetyRunnable = null;
@@ -111,6 +127,7 @@ public class MihrabAudioService extends Service {
             String sheikhName = intent.getStringExtra("sheikh_name");
             String formulaAr = intent.getStringExtra("formula_text");
             String primaryAsset = intent.getStringExtra("asset_path");
+            String[] remoteUrls = intent.getStringArrayExtra("remote_urls");
             String fallbackAsset = intent.getStringExtra("fallback_asset_path");
             autoDuaAfterAdhan = false;
             pendingDuaAssetPath = "";
@@ -124,9 +141,9 @@ public class MihrabAudioService extends Service {
             );
             promoteForeground(PrayerNotificationHelper.SALAWAT_NOTIFICATION_ID, notification);
 
-            acquireTimedWakeLock(90 * 1000L);
-            scheduleSafetyStop(65 * 1000L, false);
-            playAssetWithFallback(primaryAsset, fallbackAsset, AudioAttributes.USAGE_MEDIA, false);
+            acquireTimedWakeLock(10 * 60 * 1000L);
+            scheduleSafetyStop(9 * 60 * 1000L, false);
+            playAssetWithFallback(primaryAsset, remoteUrls, fallbackAsset, AudioAttributes.USAGE_MEDIA, false);
             return START_NOT_STICKY;
         }
 
@@ -238,15 +255,22 @@ public class MihrabAudioService extends Service {
             } else {
                 startForeground(notificationId, notification);
             }
-        } catch (Exception e) {
+        } catch (Throwable e) {
             try {
                 startForeground(notificationId, notification);
-            } catch (Exception ignored) {
+            } catch (Throwable fallbackErr) {
                 try {
-                    if (PrayerNotificationHelper.hasNotificationPermission(this)) {
-                        NotificationManagerCompat.from(this).notify(notificationId, notification);
-                    }
-                } catch (Exception ignoredNotif) {
+                    Notification minimal = new androidx.core.app.NotificationCompat.Builder(
+                        this,
+                        PrayerNotificationHelper.CHANNEL_ADHAN_ID
+                    )
+                        .setSmallIcon(R.drawable.ic_stat_mihrab)
+                        .setContentTitle("مواقيت الصلاة - محراب")
+                        .setContentText("تشغيل التنبيه الصوتي")
+                        .setPriority(androidx.core.app.NotificationCompat.PRIORITY_LOW)
+                        .build();
+                    startForeground(notificationId, minimal);
+                } catch (Throwable ignoredMinimal) {
                     // ignore
                 }
                 stopSelf();
@@ -398,6 +422,7 @@ public class MihrabAudioService extends Service {
                 return true;
             });
             player.prepare();
+            adjustTimeoutsForPreparedPlayer(player, onCustomComplete != null);
             requestShortAudioFocus();
             player.start();
             mediaPlayer = player;
@@ -461,7 +486,7 @@ public class MihrabAudioService extends Service {
                 };
 
                 final Runnable timeoutGuard = () -> advanceToNext.run();
-                mainHandler.postDelayed(timeoutGuard, 9000L);
+                mainHandler.postDelayed(timeoutGuard, 15000L);
 
                 player.setOnPreparedListener(mp -> {
                     mainHandler.removeCallbacks(timeoutGuard);
@@ -474,6 +499,7 @@ public class MihrabAudioService extends Service {
                         return;
                     }
                     preparedOrAdvanced[0] = true;
+                    adjustTimeoutsForPreparedPlayer(mp, false);
                     requestShortAudioFocus();
                     mp.start();
                 });
@@ -538,6 +564,7 @@ public class MihrabAudioService extends Service {
             });
 
             player.prepare();
+            adjustTimeoutsForPreparedPlayer(player, onCustomComplete != null);
             requestShortAudioFocus();
             player.start();
             mediaPlayer = player;
@@ -634,6 +661,21 @@ public class MihrabAudioService extends Service {
             }
         } catch (Exception ignored) {
             // ignore
+        }
+    }
+
+    private void adjustTimeoutsForPreparedPlayer(MediaPlayer player, boolean isPlaylist) {
+        if (player == null) return;
+        try {
+            int durationMs = player.getDuration();
+            if (durationMs > 0) {
+                long minWindowMs = isPlaylist ? 110_000L : 45_000L;
+                long safeStopMs = Math.min(12L * 60_000L, Math.max(minWindowMs, durationMs + 20_000L));
+                acquireTimedWakeLock(safeStopMs + 15_000L);
+                scheduleSafetyStop(safeStopMs, false);
+            }
+        } catch (Exception ignored) {
+            // Keep existing mode timeouts if duration is unavailable
         }
     }
 

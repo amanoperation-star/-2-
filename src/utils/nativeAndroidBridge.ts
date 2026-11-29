@@ -19,6 +19,7 @@ export interface NativeLaunchAction {
   adhanPrayerKey: string | null;
   adhanPrayerName: string | null;
   periodicReminderId: string | null;
+  asmaVoiceId: string | null;
 }
 
 interface WidgetBridgePluginInterface {
@@ -71,7 +72,7 @@ interface WidgetBridgePluginInterface {
   requestOverlayPermission(): Promise<{ opened: boolean; granted: boolean }>;
   openAppDetailsSettings(): Promise<{ opened: boolean }>;
   testBackgroundAlarmNow(options: {
-    type: 'adhan' | 'salawat' | 'periodic' | 'last_third' | 'iqama' | 'pre_adhan';
+    type: 'adhan' | 'salawat' | 'periodic' | 'last_third' | 'iqama' | 'pre_adhan' | 'asma_allah';
   }): Promise<{
     triggered: boolean;
   }>;
@@ -94,6 +95,8 @@ interface WidgetBridgePluginInterface {
     urls: string[];
   }): Promise<{ cached: boolean; alreadyExists?: boolean }>;
   removeNativeAudio(options: { assetPath: string }): Promise<{ removed: boolean }>;
+  recordSalawatFired(options: { firedAtMs: number }): Promise<{ recorded: boolean }>;
+  recordAsmaFired(options: { firedAtMs: number }): Promise<{ recorded: boolean }>;
 }
 
 export interface NativeWidgetInteractiveState {
@@ -103,6 +106,8 @@ export interface NativeWidgetInteractiveState {
   quietOverrideSet: boolean;
   quietOverrideActive: boolean;
   quietUpdatedAtMs: number;
+  salawatLastFiredMs?: number;
+  asmaLastFiredMs?: number;
 }
 
 const WidgetBridge = registerPlugin<WidgetBridgePluginInterface>('WidgetBridge');
@@ -435,7 +440,7 @@ export async function openNativeAppInfoSettings(): Promise<{ opened: boolean }> 
 }
 
 export async function testNativeBackgroundAlarm(
-  type: 'adhan' | 'salawat' | 'periodic' | 'last_third' | 'iqama' | 'pre_adhan'
+  type: 'adhan' | 'salawat' | 'periodic' | 'last_third' | 'iqama' | 'pre_adhan' | 'asma_allah'
 ): Promise<{ triggered: boolean }> {
   if (!isNativeAndroidApp()) return { triggered: false };
   try {
@@ -520,5 +525,23 @@ export async function removeNativeAudioFile(assetPath: string): Promise<void> {
     await WidgetBridge.removeNativeAudio({ assetPath });
   } catch {
     // ignore cleanup errors
+  }
+}
+
+export async function recordNativeSalawatFired(firedAtMs: number): Promise<void> {
+  if (!isNativeAndroidApp() || !Number.isFinite(firedAtMs) || firedAtMs <= 0) return;
+  try {
+    await WidgetBridge.recordSalawatFired({ firedAtMs: Math.floor(firedAtMs) });
+  } catch {
+    // ignore native sync errors
+  }
+}
+
+export async function recordNativeAsmaFired(firedAtMs: number): Promise<void> {
+  if (!isNativeAndroidApp() || !Number.isFinite(firedAtMs) || firedAtMs <= 0) return;
+  try {
+    await WidgetBridge.recordAsmaFired({ firedAtMs: Math.floor(firedAtMs) });
+  } catch {
+    // ignore native sync errors
   }
 }

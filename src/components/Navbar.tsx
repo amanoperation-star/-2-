@@ -198,22 +198,22 @@ export const Navbar: React.FC<NavbarProps> = ({
           MOBILE & TABLET ROYAL MIHRAB RTL LAYOUT (< xl)
           ===================================================================== */}
       <div className="xl:hidden max-w-3xl mx-auto flex flex-col gap-3" x-data="{ kaabaOpen: false, khatmaOpen: false }">
-        {/* 1A. Top Identity Header: Logo + Title + Location + Settings */}
-        <div className="flex items-center justify-between gap-2.5">
+        {/* 1A. Top Identity Header: Logo + Title + Location + Compact Actions */}
+        <div className="flex items-center justify-between gap-2">
           <button
             type="button"
             onClick={handleGoHome}
             title="العودة إلى الصفحة الرئيسية (المواقيت)"
-            className="flex items-center gap-2.5 text-right rounded-xl focus:outline-none focus:ring-2 focus:ring-[#F3D078]/60 min-w-0"
+            className="flex-1 min-w-0 flex items-center gap-2 text-right rounded-xl focus:outline-none focus-visible:ring-2 focus-visible:ring-[#F3D078]/60"
           >
             {renderBrandEmblem()}
-            <div className="leading-tight min-w-0">
-              <h1 className="text-lg sm:text-xl font-bold text-[#F3D078] tracking-wide font-amiri truncate">
+            <div className="leading-tight min-w-0 flex-1">
+              <h1 className="text-base sm:text-xl font-bold text-[#F3D078] tracking-wide font-amiri whitespace-nowrap">
                 مواقيت الصلاة
               </h1>
-              <p className="text-xs text-slate-200 flex items-center gap-1 truncate">
+              <p className="text-[11px] sm:text-xs text-slate-200 flex items-center gap-1 leading-snug">
                 <MapPin className="w-3.5 h-3.5 text-[#34D399] shrink-0" />
-                <span className="truncate">
+                <span className="break-words">
                   {currentLocation.nameAr}، {currentLocation.countryAr}
                 </span>
               </p>
@@ -225,24 +225,25 @@ export const Navbar: React.FC<NavbarProps> = ({
               type="button"
               onClick={handleGoHome}
               title="العودة إلى الصفحة الرئيسية"
-              className={`min-h-[44px] px-3 py-2 rounded-xl border text-xs font-bold flex items-center gap-1 shadow-sm transition-all ${
+              aria-label="الرئيسية"
+              className={`min-w-[42px] min-h-[42px] px-2.5 sm:px-3 py-2 rounded-xl border text-xs font-bold flex items-center justify-center gap-1.5 shadow-sm transition-all ${
                 activeTab === 'times'
                   ? 'bg-[#0A241C] border-[#F6D884] text-[#F6D884] shadow-[0_0_12px_rgba(246,216,132,0.22)]'
                   : 'bg-[#071E17] border-[#D4AF37]/45 text-[#F3D078] hover:bg-[#0A241C]'
               }`}
             >
-              <span>🏠</span>
-              <span>الرئيسية</span>
+              <Home className="w-4 h-4 shrink-0" />
+              <span className="hidden sm:inline">الرئيسية</span>
             </button>
             <button
               type="button"
               onClick={onOpenSettings}
               title="الإعدادات"
               aria-label="الإعدادات"
-              className="min-h-[44px] px-3.5 py-2 rounded-xl bg-[#071E17] border border-[#D4AF37]/65 text-[#F3D078] text-xs font-bold shadow-[0_0_12px_rgba(212,175,55,0.22)] hover:bg-[#0A241C] transition-colors flex items-center gap-1.5 shrink-0"
+              className="min-w-[42px] min-h-[42px] px-2.5 sm:px-3.5 py-2 rounded-xl bg-[#071E17] border border-[#D4AF37]/65 text-[#F3D078] text-xs font-bold shadow-[0_0_12px_rgba(212,175,55,0.22)] hover:bg-[#0A241C] transition-colors flex items-center justify-center gap-1.5 shrink-0"
             >
-              <Settings className="w-4 h-4" />
-              <span>الإعدادات</span>
+              <Settings className="w-4 h-4 shrink-0" />
+              <span className="hidden sm:inline">الإعدادات</span>
             </button>
           </div>
         </div>

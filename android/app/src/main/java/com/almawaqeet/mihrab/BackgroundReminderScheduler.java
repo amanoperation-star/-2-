@@ -19,6 +19,8 @@ public final class BackgroundReminderScheduler {
     private static final String KEY_SALAWAT_NEXT_MS = "salawat_next_epoch_ms";
     private static final String KEY_SALAWAT_INTERVAL_MIN = "salawat_interval_mins";
     private static final String KEY_SALAWAT_CONFIG_SIG = "salawat_config_sig";
+    private static final String KEY_SALAWAT_ANCHOR_MS = "salawat_anchor_epoch_ms";
+    private static final String KEY_SALAWAT_LAST_FIRED_MS = "salawat_last_fired_epoch_ms";
     private static final String KEY_PERIODIC_NEXT_MS = "periodic_next_epoch_ms";
     private static final String KEY_PERIODIC_INTERVAL_MIN = "periodic_interval_mins";
     private static final String KEY_PERIODIC_CONFIG_SIG = "periodic_config_sig";
@@ -124,6 +126,65 @@ public final class BackgroundReminderScheduler {
         } catch (Exception ignored) {
             // ignore
         }
+    }
+
+    public static void scheduleNextSalawatNoAdvance(Context context) {
+        if (context == null) return;
+        SharedPreferences widgetPrefs = context.getSharedPreferences(
+            PrayerWidgetHelper.PREFS_NAME,
+            Context.MODE_PRIVATE
+        );
+        String rawJson = widgetPrefs.getString(PrayerWidgetHelper.KEY_PAYLOAD_JSON, null);
+        if (rawJson == null || rawJson.isEmpty()) return;
+        try {
+            scheduleSalawatFromRoot(context, new JSONObject(rawJson), false);
+        } catch (Exception ignored) {
+            // ignore
+        }
+    }
+
+    public static void recordSalawatFired(Context context, long firedAtMs) {
+        if (context == null || firedAtMs <= 0L) return;
+        SharedPreferences state = context.getSharedPreferences(STATE_PREFS, Context.MODE_PRIVATE);
+        long existing = state.getLong(KEY_SALAWAT_LAST_FIRED_MS, 0L);
+        long effectiveFired = Math.max(existing, firedAtMs);
+        state.edit()
+            .putLong(KEY_SALAWAT_LAST_FIRED_MS, effectiveFired)
+            .remove(KEY_SALAWAT_NEXT_MS)
+            .commit();
+
+        SharedPreferences widgetPrefs = context.getSharedPreferences(
+            PrayerWidgetHelper.PREFS_NAME,
+            Context.MODE_PRIVATE
+        );
+        String rawJson = widgetPrefs.getString(PrayerWidgetHelper.KEY_PAYLOAD_JSON, null);
+        if (rawJson == null || rawJson.isEmpty()) return;
+        try {
+            scheduleSalawatFromRoot(context, new JSONObject(rawJson), false);
+        } catch (Exception ignored) {
+            // ignore
+        }
+    }
+
+    public static long getSalawatLastFiredMs(Context context) {
+        if (context == null) return 0L;
+        SharedPreferences state = context.getSharedPreferences(STATE_PREFS, Context.MODE_PRIVATE);
+        return Math.max(0L, state.getLong(KEY_SALAWAT_LAST_FIRED_MS, 0L));
+    }
+
+    public static long getSalawatBaselineMs(Context context, JSONObject root) {
+        if (context == null) return 0L;
+        SharedPreferences state = context.getSharedPreferences(STATE_PREFS, Context.MODE_PRIVATE);
+        long anchorMs = state.getLong(KEY_SALAWAT_ANCHOR_MS, 0L);
+        long lastFiredMs = state.getLong(KEY_SALAWAT_LAST_FIRED_MS, 0L);
+        if (root != null) {
+            JSONObject bg = root.optJSONObject("backgroundReminders");
+            if (bg != null) {
+                anchorMs = Math.max(anchorMs, bg.optLong("salawatAnchorMs", 0L));
+                lastFiredMs = Math.max(lastFiredMs, bg.optLong("salawatLastFiredMs", 0L));
+            }
+        }
+        return Math.max(anchorMs, lastFiredMs);
     }
 
     public static void scheduleNextPeriodicReminder(Context context) {
@@ -650,12 +711,32 @@ public final class BackgroundReminderScheduler {
         boolean scheduleEnabled = bg != null && bg.optBoolean("salawatScheduleEnabled", false);
         String schedStart = bg != null ? bg.optString("salawatStartTime", "07:00") : "07:00";
         String schedEnd = bg != null ? bg.optString("salawatEndTime", "22:00") : "22:00";
+        long payloadAnchorMs = bg != null ? Math.max(0L, bg.optLong("salawatAnchorMs", 0L)) : 0L;
+        long payloadLastFiredMs = bg != null ? Math.max(0L, bg.optLong("salawatLastFiredMs", 0L)) : 0L;
 
         SharedPreferences state = context.getSharedPreferences(STATE_PREFS, Context.MODE_PRIVATE);
         if (!enabled || meetingMode) {
             state.edit().remove(KEY_SALAWAT_NEXT_MS).remove(KEY_SALAWAT_CONFIG_SIG).apply();
             cancelAlarm(context, BackgroundAlarmReceiver.ACTION_SALAWAT_ALARM, REQ_SALAWAT);
             return;
+        }
+
+        long now = System.currentTimeMillis();
+        long storedAnchorMs = state.getLong(KEY_SALAWAT_ANCHOR_MS, 0L);
+        long storedLastFiredMs = state.getLong(KEY_SALAWAT_LAST_FIRED_MS, 0L);
+        boolean anchorAdvanced = payloadAnchorMs > storedAnchorMs;
+
+        long effectiveAnchorMs = Math.max(payloadAnchorMs, storedAnchorMs);
+        long effectiveLastFiredMs = Math.max(payloadLastFiredMs, storedLastFiredMs);
+        if (effectiveAnchorMs <= 0L && effectiveLastFiredMs <= 0L) {
+            effectiveAnchorMs = now;
+        }
+
+        if (effectiveAnchorMs != storedAnchorMs || effectiveLastFiredMs != storedLastFiredMs) {
+            state.edit()
+                .putLong(KEY_SALAWAT_ANCHOR_MS, effectiveAnchorMs)
+                .putLong(KEY_SALAWAT_LAST_FIRED_MS, effectiveLastFiredMs)
+                .apply();
         }
 
         String configSig =
@@ -673,18 +754,23 @@ public final class BackgroundReminderScheduler {
                 + "|"
                 + schedEnd;
 
-        long now = System.currentTimeMillis();
         long savedNext = state.getLong(KEY_SALAWAT_NEXT_MS, 0L);
         int savedInterval = state.getInt(KEY_SALAWAT_INTERVAL_MIN, -1);
         String savedSig = state.getString(KEY_SALAWAT_CONFIG_SIG, "");
+        long intervalMs = intervalMins * 60_000L;
+        long baselineMs = Math.max(effectiveAnchorMs, effectiveLastFiredMs);
+        if (forceAdvance) {
+            baselineMs = Math.max(baselineMs, now);
+        }
 
         long nextTrigger;
         boolean sigMatches = configSig.equals(savedSig) && savedInterval == intervalMins;
         if (
             !forceAdvance
+                && !anchorAdvanced
                 && sigMatches
                 && savedNext > now + 2000L
-                && isSlotClockAligned(savedNext, intervalMins)
+                && savedNext >= baselineMs + intervalMs - 1000L
                 && isTimestampAllowedForSalawat(
                     savedNext,
                     quietEnabled,
@@ -697,8 +783,9 @@ public final class BackgroundReminderScheduler {
         ) {
             nextTrigger = savedNext;
         } else {
-            nextTrigger = computeNextSalawatSlotEpoch(
+            nextTrigger = computeNextSalawatTargetEpoch(
                 now,
+                baselineMs,
                 intervalMins,
                 quietEnabled,
                 quietStart,
@@ -857,14 +944,6 @@ public final class BackgroundReminderScheduler {
         }
     }
 
-    private static boolean isSlotClockAligned(long epochMs, int intervalMins) {
-        int safeInterval = Math.max(1, intervalMins);
-        Calendar cal = Calendar.getInstance();
-        cal.setTimeInMillis(epochMs);
-        int mins = cal.get(Calendar.HOUR_OF_DAY) * 60 + cal.get(Calendar.MINUTE);
-        return (mins % safeInterval) == 0 && cal.get(Calendar.SECOND) == 0;
-    }
-
     private static boolean isTimestampWithinTimeWindow(long epochMs, String startHHmm, String endHHmm) {
         int startMin = parseHHmmMinutes(startHHmm, 7 * 60);
         int endMin = parseHHmmMinutes(endHHmm, 22 * 60);
@@ -896,8 +975,9 @@ public final class BackgroundReminderScheduler {
         return true;
     }
 
-    private static long computeNextSalawatSlotEpoch(
+    private static long computeNextSalawatTargetEpoch(
         long nowMs,
+        long baselineMs,
         int intervalMins,
         boolean quietEnabled,
         String quietStart,
@@ -906,25 +986,40 @@ public final class BackgroundReminderScheduler {
         String schedStart,
         String schedEnd
     ) {
-        int safeInterval = Math.max(1, intervalMins);
-        Calendar cal = Calendar.getInstance();
-        cal.setTimeInMillis(nowMs);
-        cal.set(Calendar.SECOND, 0);
-        cal.set(Calendar.MILLISECOND, 0);
-        int totalMins = cal.get(Calendar.HOUR_OF_DAY) * 60 + cal.get(Calendar.MINUTE);
-        int nextAlignedMins = ((totalMins / safeInterval) + 1) * safeInterval;
-        cal.add(Calendar.MINUTE, nextAlignedMins - totalMins);
-        if (cal.getTimeInMillis() <= nowMs + 2000L) {
-            cal.add(Calendar.MINUTE, safeInterval);
+        long safeIntervalMs = Math.max(1, intervalMins) * 60_000L;
+        long effectiveBase = baselineMs > 0L ? baselineMs : nowMs;
+        long candidate = effectiveBase + safeIntervalMs;
+
+        if (candidate <= nowMs + 2000L) {
+            candidate = nowMs + (MainActivity.isAppInForeground ? safeIntervalMs : 5_000L);
         }
 
-        int maxSteps = (24 * 60 / safeInterval) * 2 + 5;
-        for (int i = 0; i < maxSteps; i++) {
-            long candidate = cal.getTimeInMillis();
+        if (
+            isTimestampAllowedForSalawat(
+                candidate,
+                quietEnabled,
+                quietStart,
+                quietEnd,
+                scheduleEnabled,
+                schedStart,
+                schedEnd
+            )
+        ) {
+            return candidate;
+        }
+
+        Calendar cal = Calendar.getInstance();
+        cal.setTimeInMillis(candidate);
+        cal.set(Calendar.SECOND, 0);
+        cal.set(Calendar.MILLISECOND, 0);
+        cal.add(Calendar.MINUTE, 1);
+
+        for (int i = 0; i < 1445; i++) {
+            long probe = cal.getTimeInMillis();
             if (
-                candidate > nowMs + 2000L
+                probe > nowMs + 2000L
                     && isTimestampAllowedForSalawat(
-                        candidate,
+                        probe,
                         quietEnabled,
                         quietStart,
                         quietEnd,
@@ -933,9 +1028,9 @@ public final class BackgroundReminderScheduler {
                         schedEnd
                     )
             ) {
-                return candidate;
+                return probe;
             }
-            cal.add(Calendar.MINUTE, safeInterval);
+            cal.add(Calendar.MINUTE, 1);
         }
         return 0L;
     }

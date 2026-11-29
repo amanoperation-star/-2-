@@ -597,8 +597,22 @@ export function getAdhkarSourceLabel(reciterId: string | undefined, period: Adhk
   return src.eveningLabelAr || src.nameAr;
 }
 
+export type SalawatSheikhVoiceId =
+  | 'mishary'
+  | 'dosari'
+  | 'muaiqly'
+  | 'abdulbasit'
+  | 'minshawi'
+  | 'qatami'
+  | 'husary'
+  | 'ghamdi'
+  | 'abbad'
+  | 'naqshabandi_radio';
+
+export type SalawatVoiceModeOption = 'rotate' | SalawatSheikhVoiceId;
+
 export interface SalawatVoiceProfile {
-  id: 'mishary' | 'dosari' | 'muaiqly' | 'naqshabandi' | 'naqshabandi_radio';
+  id: SalawatSheikhVoiceId;
   nameAr: string;
   styleAr: string;
   formulaAr: string;
@@ -657,19 +671,94 @@ export const SALAWAT_SHEIKH_VOICES: SalawatVoiceProfile[] = [
     preferredLocaleKeywords: ['sa', 'naayf', 'hamed', 'arabic'],
   },
   {
-    id: 'naqshabandi',
-    nameAr: 'الشيخ سيد النقشبندي',
-    styleAr: 'ابتهال الصلاة على الحبيب ﷺ (المقطع كامل ٦:٤٩)',
-    formulaAr: 'الصَّلَاةُ وَالسَّلَامُ عَلَيْكَ يَا حَبِيبِي يَا رَسُولَ اللَّهِ ﷺ (ابتهال الصلاة على الحبيب — المقطع الكامل)',
+    id: 'abdulbasit',
+    nameAr: 'الشيخ عبد الباسط عبد الصمد',
+    styleAr: 'تلاوة مرتلة خاشعة لآية الصلاة على النبي ﷺ',
+    formulaAr: '﴿إِنَّ اللَّهَ وَمَلَائِكَتَهُ يُصَلُّونَ عَلَى النَّبِيِّ ۚ يَا أَيُّهَا الَّذِينَ آمَنُوا صَلُّوا عَلَيْهِ وَسَلِّمُوا تَسْلِيمًا﴾',
     urls: [
-      '/audio/salawat-naqshabandi.mp3',
-      'https://archive.org/download/Sama3almelouk_yahoo_20160525/%D8%A7%D9%84%D8%B5%D9%84%D8%A7%D8%A9%20%D8%B9%D9%84%D9%89%20%D8%A7%D9%84%D8%AD%D8%A8%D9%8A%D8%A8.mp3',
+      '/audio/salawat-abdulbasit.mp3',
+      'https://everyayah.com/data/Abdul_Basit_Murattal_192kbps/033056.mp3',
     ],
     pitch: 0.9,
-    rate: 0.82,
-    chimeNotes: [392.0, 523.25],
+    rate: 0.8,
+    chimeNotes: [440.0, 587.33],
     voiceIndexHint: 3,
     preferredLocaleKeywords: ['eg', 'egypt', 'arabic'],
+  },
+  {
+    id: 'minshawi',
+    nameAr: 'الشيخ محمد صديق المنشاوي',
+    styleAr: 'تلاوة مرتلة باكية لآية الصلاة على النبي ﷺ',
+    formulaAr: '﴿إِنَّ اللَّهَ وَمَلَائِكَتَهُ يُصَلُّونَ عَلَى النَّبِيِّ ۚ يَا أَيُّهَا الَّذِينَ آمَنُوا صَلُّوا عَلَيْهِ وَسَلِّمُوا تَسْلِيمًا﴾',
+    urls: [
+      '/audio/salawat-minshawi.mp3',
+      'https://everyayah.com/data/Minshawy_Murattal_128kbps/033056.mp3',
+    ],
+    pitch: 0.89,
+    rate: 0.8,
+    chimeNotes: [392.0, 523.25],
+    voiceIndexHint: 4,
+    preferredLocaleKeywords: ['eg', 'egypt', 'arabic'],
+  },
+  {
+    id: 'qatami',
+    nameAr: 'الشيخ ناصر القطامي',
+    styleAr: 'تلاوة شجية مؤثرة لآية الصلاة على النبي ﷺ',
+    formulaAr: '﴿إِنَّ اللَّهَ وَمَلَائِكَتَهُ يُصَلُّونَ عَلَى النَّبِيِّ ۚ يَا أَيُّهَا الَّذِينَ آمَنُوا صَلُّوا عَلَيْهِ وَسَلِّمُوا تَسْلِيمًا﴾',
+    urls: [
+      '/audio/salawat-qatami.mp3',
+      'https://everyayah.com/data/Nasser_Alqatami_128kbps/033056.mp3',
+    ],
+    pitch: 0.91,
+    rate: 0.82,
+    chimeNotes: [493.88, 659.25],
+    voiceIndexHint: 5,
+    preferredLocaleKeywords: ['sa', 'arabic'],
+  },
+  {
+    id: 'husary',
+    nameAr: 'الشيخ محمود خليل الحصري',
+    styleAr: 'تلاوة متقنة رصينة لآية الصلاة على النبي ﷺ',
+    formulaAr: '﴿إِنَّ اللَّهَ وَمَلَائِكَتَهُ يُصَلُّونَ عَلَى النَّبِيِّ ۚ يَا أَيُّهَا الَّذِينَ آمَنُوا صَلُّوا عَلَيْهِ وَسَلِّمُوا تَسْلِيمًا﴾',
+    urls: [
+      '/audio/salawat-husary.mp3',
+      'https://everyayah.com/data/Husary_128kbps/033056.mp3',
+    ],
+    pitch: 0.9,
+    rate: 0.81,
+    chimeNotes: [440.0, 554.37],
+    voiceIndexHint: 6,
+    preferredLocaleKeywords: ['eg', 'egypt', 'arabic'],
+  },
+  {
+    id: 'ghamdi',
+    nameAr: 'الشيخ سعد الغامدي',
+    styleAr: 'تلاوة هادئة عذبة لآية الصلاة على النبي ﷺ',
+    formulaAr: '﴿إِنَّ اللَّهَ وَمَلَائِكَتَهُ يُصَلُّونَ عَلَى النَّبِيِّ ۚ يَا أَيُّهَا الَّذِينَ آمَنُوا صَلُّوا عَلَيْهِ وَسَلِّمُوا تَسْلِيمًا﴾',
+    urls: [
+      '/audio/salawat-ghamdi.mp3',
+      'https://everyayah.com/data/Ghamadi_40kbps/033056.mp3',
+    ],
+    pitch: 0.93,
+    rate: 0.83,
+    chimeNotes: [523.25, 659.25],
+    voiceIndexHint: 7,
+    preferredLocaleKeywords: ['sa', 'arabic'],
+  },
+  {
+    id: 'abbad',
+    nameAr: 'الشيخ فارس عباد',
+    styleAr: 'تلاوة ندية خاشعة لآية الصلاة على النبي ﷺ',
+    formulaAr: '﴿إِنَّ اللَّهَ وَمَلَائِكَتَهُ يُصَلُّونَ عَلَى النَّبِيِّ ۚ يَا أَيُّهَا الَّذِينَ آمَنُوا صَلُّوا عَلَيْهِ وَسَلِّمُوا تَسْلِيمًا﴾',
+    urls: [
+      '/audio/salawat-abbad.mp3',
+      'https://everyayah.com/data/Fares_Abbad_64kbps/033056.mp3',
+    ],
+    pitch: 0.91,
+    rate: 0.82,
+    chimeNotes: [493.88, 659.25],
+    voiceIndexHint: 8,
+    preferredLocaleKeywords: ['ye', 'sa', 'arabic'],
   },
   {
     id: 'naqshabandi_radio',
@@ -683,10 +772,95 @@ export const SALAWAT_SHEIKH_VOICES: SalawatVoiceProfile[] = [
     pitch: 0.9,
     rate: 0.82,
     chimeNotes: [392.0, 523.25],
-    voiceIndexHint: 4,
+    voiceIndexHint: 9,
     preferredLocaleKeywords: ['eg', 'egypt', 'arabic'],
   },
 ];
+
+export function normalizeSalawatVoiceMode(mode: string | null | undefined): SalawatVoiceModeOption {
+  if (!mode || mode === 'rotate') return 'rotate';
+  const match = SALAWAT_SHEIKH_VOICES.find((v) => v.id === mode);
+  return match ? match.id : 'rotate';
+}
+
+export interface AsmaAllahVoiceProfile {
+  id: 'radio_tv' | 'calm_sheikh';
+  nameAr: string;
+  styleAr: string;
+  urls: string[];
+  introOffsetSec: number;
+  outroOffsetSec: number;
+  expectedDurationSec: number;
+}
+
+export type AsmaAllahVoiceModeOption = 'rotate' | AsmaAllahVoiceProfile['id'];
+
+export const ASMA_ALLAH_VOICES: AsmaAllahVoiceProfile[] = [
+  {
+    id: 'radio_tv',
+    nameAr: 'الإذاعة والتلفزيون المصري (الشيوخ الأربعة)',
+    styleAr: 'التسجيل الإذاعي والتلفزيوني الكلاسيكي الخالد',
+    urls: [
+      '/audio/asma-radio-tv.mp3',
+      'https://archive.org/download/Ebtehalat_Ramadan/%D8%A3%D8%B3%D9%85%D8%A7%D8%A1%20%D8%A7%D9%84%D9%84%D9%87%20%D8%A7%D9%84%D8%AD%D8%B3%D9%86%D9%89%20-%20%20%D8%A7%D9%84%D8%B4%D9%8A%D9%88%D8%AE%20%D8%A7%D9%84%D8%A3%D8%B1%D8%A8%D8%B9%D8%A9.mp3',
+    ],
+    introOffsetSec: 11,
+    outroOffsetSec: 5,
+    expectedDurationSec: 202.2,
+  },
+  {
+    id: 'calm_sheikh',
+    nameAr: 'الشيخ مشاري راشد العفاسي (صوت هادئ ومريح)',
+    styleAr: 'أداء روحي هادئ ومريح للقلب',
+    urls: [
+      '/audio/asma-calm-sheikh.mp3',
+      'https://archive.org/download/way2sona_20160320_1800/32-Asmaallahalhosna.mp3',
+    ],
+    introOffsetSec: 12,
+    outroOffsetSec: 6,
+    expectedDurationSec: 286.6,
+  },
+];
+
+export function normalizeAsmaAllahVoiceMode(mode: string | null | undefined): AsmaAllahVoiceModeOption {
+  if (mode === 'radio_tv' || mode === 'calm_sheikh') return mode;
+  return 'rotate';
+}
+
+export function getAsmaAllahVoiceProfile(id: string | null | undefined): AsmaAllahVoiceProfile {
+  return ASMA_ALLAH_VOICES.find((v) => v.id === id) || ASMA_ALLAH_VOICES[0];
+}
+
+export function computeActiveAsmaNameNumber(
+  currentTimeSec: number,
+  durationSec: number,
+  introOffsetSec: number = 11,
+  outroOffsetSec: number = 5
+): number {
+  const safeDuration = Number.isFinite(durationSec) && durationSec > 20 ? durationSec : 202;
+  const safeIntro = Math.max(0, Math.min(safeDuration * 0.2, introOffsetSec));
+  const safeOutro = Math.max(0, Math.min(safeDuration * 0.15, outroOffsetSec));
+  const effectiveSpan = Math.max(10, safeDuration - safeIntro - safeOutro);
+  const elapsedInNames = Math.max(0, currentTimeSec - safeIntro);
+  if (elapsedInNames <= 0) return 1;
+  const progress = Math.min(0.9999, elapsedInNames / effectiveSpan);
+  return Math.max(1, Math.min(99, Math.floor(progress * 99) + 1));
+}
+
+export function computeAsmaSeekRatioForName(
+  nameNumber: number,
+  durationSec: number,
+  introOffsetSec: number = 11,
+  outroOffsetSec: number = 5
+): number {
+  const safeDuration = Number.isFinite(durationSec) && durationSec > 20 ? durationSec : 202;
+  const safeIntro = Math.max(0, Math.min(safeDuration * 0.2, introOffsetSec));
+  const safeOutro = Math.max(0, Math.min(safeDuration * 0.15, outroOffsetSec));
+  const effectiveSpan = Math.max(10, safeDuration - safeIntro - safeOutro);
+  const clampedName = Math.max(1, Math.min(99, Math.round(nameNumber)));
+  const targetSec = safeIntro + ((clampedName - 1) / 99) * effectiveSpan;
+  return Math.max(0, Math.min(0.99, targetSec / safeDuration));
+}
 
 export interface PreAdhanVoiceProfile {
   id: 'mishary' | 'dosari' | 'muaiqly' | 'minshawi' | 'abdulbasit' | 'qatami';
@@ -825,16 +999,18 @@ export const IQAMA_SHEIKH_VOICES: IqamaVoiceProfile[] = [
 ];
 
 export type AudioPlayerState = 'idle' | 'loading' | 'playing' | 'paused' | 'error';
-export type ActiveAudioType = 'none' | 'adhan' | 'dua' | 'adhkar' | 'pre_adhan_reminder' | 'salawat' | 'iqama' | 'qiyam_verse';
+export type ActiveAudioType = 'none' | 'adhan' | 'dua' | 'adhkar' | 'pre_adhan_reminder' | 'salawat' | 'iqama' | 'qiyam_verse' | 'asma_allah';
 
 export interface AudioPlayerListener {
   onStateChange?: (state: AudioPlayerState, audioType: ActiveAudioType) => void;
   onProgress?: (currentTime: number, duration: number, percentage: number) => void;
+  onAsmaProgress?: (currentTime: number, duration: number, activeNameNumber: number, profile: AsmaAllahVoiceProfile) => void;
   onError?: (errorMessage: string, isFatal: boolean, audioType?: ActiveAudioType) => void;
   onUnlocked?: () => void;
   onAdhanEnded?: (prayerKey?: string) => void;
   onDuaEnded?: () => void;
   onAdhkarEnded?: () => void;
+  onAsmaEnded?: () => void;
 }
 
 class AdhanPlayerManager {
@@ -879,6 +1055,10 @@ class AdhanPlayerManager {
   private qiyamChunkIndex: number = 0;
   private qiyamFallbackText: string = '';
   private qiyamOnEndedCallback: (() => void) | null = null;
+  private asmaAudio: HTMLAudioElement | null = null;
+  private asmaPlayNonce: number = 0;
+  private asmaRotationIndex: number = 0;
+  private currentAsmaProfile: AsmaAllahVoiceProfile = ASMA_ALLAH_VOICES[0];
   private autoplayBlocked: boolean = false;
 
   constructor() {
@@ -888,6 +1068,7 @@ class AdhanPlayerManager {
       this.initPreAdhanAudioElement();
       this.initIqamaAudioElement();
       this.initQiyamAudioElement();
+      this.initAsmaAudioElement();
       if ('speechSynthesis' in window) {
         window.speechSynthesis.getVoices();
       }
@@ -1112,6 +1293,7 @@ class AdhanPlayerManager {
       if (!this.iqamaAudio) this.initIqamaAudioElement();
       if (!this.salawatAudio) this.initSalawatAudioElement();
       if (!this.qiyamAudio) this.initQiyamAudioElement();
+      if (!this.asmaAudio) this.initAsmaAudioElement();
 
       const silentWav =
         'data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEARKwAAIhYAQACABAAZGF0YQAAAAA=';
@@ -1121,6 +1303,7 @@ class AdhanPlayerManager {
         this.iqamaAudio,
         this.salawatAudio,
         this.qiyamAudio,
+        this.asmaAudio,
       ];
 
       for (const el of elementsToPrime) {
@@ -1252,6 +1435,10 @@ class AdhanPlayerManager {
     if (this.qiyamAudio && !this.qiyamAudio.paused) {
       this.qiyamAudio.pause();
       this.qiyamAudio.currentTime = 0;
+    }
+    if (this.asmaAudio && !this.asmaAudio.paused) {
+      this.asmaAudio.pause();
+      this.asmaAudio.currentTime = 0;
     }
 
     if (this.urlRetryTimeoutId !== null) {
@@ -1505,13 +1692,14 @@ class AdhanPlayerManager {
 
   // Pick a distinct Salawat voice profile (supporting 'rotate' across multiple Sheikhs)
   public selectSalawatVoice(voiceModeOrId: string = 'rotate'): SalawatVoiceProfile {
-    if (voiceModeOrId === 'rotate') {
+    const normalized = normalizeSalawatVoiceMode(voiceModeOrId);
+    if (normalized === 'rotate') {
       const profile = SALAWAT_SHEIKH_VOICES[this.salawatRotationIndex % SALAWAT_SHEIKH_VOICES.length];
       this.salawatRotationIndex = (this.salawatRotationIndex + 1) % SALAWAT_SHEIKH_VOICES.length;
       return profile;
     }
     return (
-      SALAWAT_SHEIKH_VOICES.find((v) => v.id === voiceModeOrId) || SALAWAT_SHEIKH_VOICES[0]
+      SALAWAT_SHEIKH_VOICES.find((v) => v.id === normalized) || SALAWAT_SHEIKH_VOICES[0]
     );
   }
 
@@ -1522,11 +1710,25 @@ class AdhanPlayerManager {
   ): SalawatVoiceProfile | null {
     const isAuto = options?.isAutoTrigger ?? false;
 
-    // Never interrupt an active full Adhan or Dua if triggered by the periodic timer
+    const hasActiveSalawatElement = Boolean(
+      this.salawatAudio &&
+        !this.salawatAudio.paused &&
+        this.salawatAudio.src &&
+        !this.salawatAudio.src.startsWith('data:audio/wav')
+    );
+
+    // Never interrupt an active Adhan, Dua, Adhkar, Qiyam, Iqama, or ongoing Salawat (e.g. Naqshabandi 6:49) on auto-trigger
     if (
       isAuto &&
-      this.state === 'playing' &&
-      (this.activeType === 'adhan' || this.activeType === 'dua' || this.activeType === 'adhkar')
+      (hasActiveSalawatElement ||
+        ((this.state === 'playing' || this.state === 'loading') &&
+          (this.activeType === 'adhan' ||
+            this.activeType === 'dua' ||
+            this.activeType === 'adhkar' ||
+            this.activeType === 'salawat' ||
+            this.activeType === 'iqama' ||
+            this.activeType === 'pre_adhan_reminder' ||
+            this.activeType === 'qiyam_verse')))
     ) {
       return null;
     }
@@ -2138,6 +2340,9 @@ class AdhanPlayerManager {
     if (this.qiyamAudio) {
       this.qiyamAudio.muted = this.isMutedState;
     }
+    if (this.asmaAudio) {
+      this.asmaAudio.muted = this.isMutedState;
+    }
     if (typeof window !== 'undefined' && 'speechSynthesis' in window && this.isMutedState) {
       window.speechSynthesis.cancel();
     }
@@ -2425,6 +2630,276 @@ class AdhanPlayerManager {
     }
   }
 
+  private initAsmaAudioElement() {
+    if (this.asmaAudio) {
+      this.asmaAudio.pause();
+      this.asmaAudio.src = '';
+    }
+    this.asmaAudio = new Audio();
+    this.asmaAudio.preload = 'auto';
+
+    this.asmaAudio.addEventListener('timeupdate', () => {
+      if (!this.asmaAudio || this.activeType !== 'asma_allah') return;
+      if (this.asmaAudio.src?.startsWith('data:audio/wav')) return;
+      const cur = this.asmaAudio.currentTime || 0;
+      const dur =
+        Number.isFinite(this.asmaAudio.duration) && this.asmaAudio.duration > 0
+          ? this.asmaAudio.duration
+          : this.currentAsmaProfile.expectedDurationSec;
+      const activeNum = computeActiveAsmaNameNumber(
+        cur,
+        dur,
+        this.currentAsmaProfile.introOffsetSec,
+        this.currentAsmaProfile.outroOffsetSec
+      );
+      this.listeners.forEach((l) =>
+        l.onAsmaProgress?.(cur, dur, activeNum, this.currentAsmaProfile)
+      );
+    });
+
+    this.asmaAudio.addEventListener('play', () => {
+      if (this.activeType === 'asma_allah' && !this.asmaAudio?.src?.startsWith('data:audio/wav')) {
+        this.setState('playing', 'asma_allah');
+      }
+    });
+
+    this.asmaAudio.addEventListener('pause', () => {
+      if (this.asmaAudio?.src?.startsWith('data:audio/wav')) return;
+      if (this.activeType === 'asma_allah' && this.state === 'playing') {
+        this.setState('paused', 'asma_allah');
+      }
+    });
+
+    this.asmaAudio.addEventListener('ended', () => {
+      if (this.asmaAudio?.src?.startsWith('data:audio/wav')) return;
+      if (this.activeType === 'asma_allah') {
+        this.setState('idle', 'none');
+        this.listeners.forEach((l) => l.onAsmaEnded?.());
+      }
+    });
+
+    this.asmaAudio.addEventListener('error', () => {
+      if (this.asmaAudio?.src?.startsWith('data:audio/wav')) return;
+      if (this.activeType === 'asma_allah' && this.state === 'playing') {
+        this.setState('idle', 'none');
+      }
+    });
+  }
+
+  public selectAsmaAllahVoice(voiceModeOrId: string = 'rotate'): AsmaAllahVoiceProfile {
+    const normalized = normalizeAsmaAllahVoiceMode(voiceModeOrId);
+    if (normalized === 'rotate') {
+      const profile = ASMA_ALLAH_VOICES[this.asmaRotationIndex % ASMA_ALLAH_VOICES.length];
+      this.asmaRotationIndex = (this.asmaRotationIndex + 1) % ASMA_ALLAH_VOICES.length;
+      return profile;
+    }
+    return getAsmaAllahVoiceProfile(normalized);
+  }
+
+  public getCurrentAsmaProfile(): AsmaAllahVoiceProfile {
+    return this.currentAsmaProfile;
+  }
+
+  public getAsmaPlaybackSnapshot(): {
+    currentTime: number;
+    duration: number;
+    activeNameNumber: number;
+    profile: AsmaAllahVoiceProfile;
+  } {
+    const dur =
+      this.asmaAudio && Number.isFinite(this.asmaAudio.duration) && this.asmaAudio.duration > 0
+        ? this.asmaAudio.duration
+        : this.currentAsmaProfile.expectedDurationSec;
+    const cur = this.asmaAudio && this.activeType === 'asma_allah' ? this.asmaAudio.currentTime || 0 : 0;
+    return {
+      currentTime: cur,
+      duration: dur,
+      activeNameNumber: computeActiveAsmaNameNumber(
+        cur,
+        dur,
+        this.currentAsmaProfile.introOffsetSec,
+        this.currentAsmaProfile.outroOffsetSec
+      ),
+      profile: this.currentAsmaProfile,
+    };
+  }
+
+  public async playAsmaAllah(
+    voiceModeOrId: string = 'rotate',
+    options?: { isAutoTrigger?: boolean; volume?: number; startNameNumber?: number }
+  ): Promise<{ status: 'playing' | 'blocked' | 'error'; profile: AsmaAllahVoiceProfile }> {
+    const isAuto = options?.isAutoTrigger ?? false;
+    const profile = this.selectAsmaAllahVoice(voiceModeOrId);
+
+    if (
+      isAuto &&
+      (this.state === 'playing' || this.state === 'loading') &&
+      (this.activeType === 'adhan' ||
+        this.activeType === 'dua' ||
+        this.activeType === 'iqama' ||
+        this.activeType === 'pre_adhan_reminder')
+    ) {
+      return { status: 'blocked', profile };
+    }
+
+    this.stop();
+    if (!this.asmaAudio) {
+      this.initAsmaAudioElement();
+    }
+    if (!this.asmaAudio) {
+      return { status: 'error', profile };
+    }
+
+    const nonce = ++this.asmaPlayNonce;
+    this.currentAsmaProfile = profile;
+    this.activeType = 'asma_allah';
+    this.setState('loading', 'asma_allah');
+    this.asmaAudio.muted = this.isMutedState;
+    const vol = typeof options?.volume === 'number' ? Math.max(0.2, Math.min(1, options.volume)) : 0.92;
+    this.asmaAudio.volume = this.isMutedState ? 0 : vol;
+
+    let sawBlocked = false;
+
+    for (const rawUrl of profile.urls) {
+      if (nonce !== this.asmaPlayNonce || !this.asmaAudio) {
+        return { status: 'error', profile };
+      }
+      try {
+        const resolvedUrl = await resolvePlayableAudioUrl(rawUrl);
+        if (nonce !== this.asmaPlayNonce || !this.asmaAudio) {
+          return { status: 'error', profile };
+        }
+        this.asmaAudio.pause();
+        this.asmaAudio.src = resolvedUrl;
+        this.asmaAudio.load();
+
+        const startName = options?.startNameNumber;
+        if (typeof startName === 'number' && startName >= 1 && startName <= 99) {
+          const targetRatio = computeAsmaSeekRatioForName(
+            startName,
+            profile.expectedDurationSec,
+            profile.introOffsetSec,
+            profile.outroOffsetSec
+          );
+          this.asmaAudio.currentTime = targetRatio * profile.expectedDurationSec;
+        } else {
+          this.asmaAudio.currentTime = 0;
+        }
+
+        await this.asmaAudio.play();
+        if (nonce !== this.asmaPlayNonce) {
+          return { status: 'error', profile };
+        }
+        this.isUnlocked = true;
+        this.autoplayBlocked = false;
+        this.setState('playing', 'asma_allah');
+        const snap = this.getAsmaPlaybackSnapshot();
+        this.listeners.forEach((l) =>
+          l.onAsmaProgress?.(snap.currentTime, snap.duration, snap.activeNameNumber, profile)
+        );
+        return { status: 'playing', profile };
+      } catch (err: unknown) {
+        if (nonce !== this.asmaPlayNonce) {
+          return { status: 'error', profile };
+        }
+        const errName = err instanceof Error ? err.name : '';
+        if (errName === 'NotAllowedError') {
+          sawBlocked = true;
+          break;
+        }
+        console.warn(`Asma ul Husna candidate failed [${rawUrl}]:`, err);
+      }
+    }
+
+    if (sawBlocked) {
+      this.autoplayBlocked = true;
+      this.setState('paused', 'asma_allah');
+      return { status: 'blocked', profile };
+    }
+
+    if (!isAuto) {
+      this.notifyError('تعذّر تشغيل تلاوة أسماء الله الحسنى حالياً', false, 'asma_allah');
+    }
+    this.setState('idle', 'none');
+    return { status: 'error', profile };
+  }
+
+  public pauseAsmaAllah(): void {
+    if (this.asmaAudio && this.activeType === 'asma_allah') {
+      this.asmaAudio.pause();
+      this.setState('paused', 'asma_allah');
+    }
+  }
+
+  public async resumeAsmaAllah(): Promise<'playing' | 'blocked' | 'error'> {
+    if (!this.asmaAudio || !this.asmaAudio.src || this.asmaAudio.src.startsWith('data:audio/wav')) {
+      const res = await this.playAsmaAllah(this.currentAsmaProfile.id, { isAutoTrigger: false });
+      return res.status;
+    }
+    this.activeType = 'asma_allah';
+    this.asmaAudio.muted = this.isMutedState;
+    try {
+      await this.asmaAudio.play();
+      this.isUnlocked = true;
+      this.autoplayBlocked = false;
+      this.setState('playing', 'asma_allah');
+      return 'playing';
+    } catch (err: unknown) {
+      const errName = err instanceof Error ? err.name : '';
+      if (errName === 'NotAllowedError') {
+        this.autoplayBlocked = true;
+        this.setState('paused', 'asma_allah');
+        return 'blocked';
+      }
+      return 'error';
+    }
+  }
+
+  public seekAsmaAllah(ratio: number): void {
+    if (!this.asmaAudio) return;
+    const dur =
+      Number.isFinite(this.asmaAudio.duration) && this.asmaAudio.duration > 0
+        ? this.asmaAudio.duration
+        : this.currentAsmaProfile.expectedDurationSec;
+    if (dur <= 0) return;
+    const clamped = Math.max(0, Math.min(0.995, ratio));
+    this.asmaAudio.currentTime = clamped * dur;
+    const activeNum = computeActiveAsmaNameNumber(
+      this.asmaAudio.currentTime,
+      dur,
+      this.currentAsmaProfile.introOffsetSec,
+      this.currentAsmaProfile.outroOffsetSec
+    );
+    this.listeners.forEach((l) =>
+      l.onAsmaProgress?.(this.asmaAudio?.currentTime || 0, dur, activeNum, this.currentAsmaProfile)
+    );
+  }
+
+  public seekAsmaAllahToName(nameNumber: number): void {
+    const dur =
+      this.asmaAudio && Number.isFinite(this.asmaAudio.duration) && this.asmaAudio.duration > 0
+        ? this.asmaAudio.duration
+        : this.currentAsmaProfile.expectedDurationSec;
+    const ratio = computeAsmaSeekRatioForName(
+      nameNumber,
+      dur,
+      this.currentAsmaProfile.introOffsetSec,
+      this.currentAsmaProfile.outroOffsetSec
+    );
+    this.seekAsmaAllah(ratio);
+  }
+
+  public stopAsmaAllah(): void {
+    this.asmaPlayNonce++;
+    if (this.asmaAudio) {
+      this.asmaAudio.pause();
+      this.asmaAudio.currentTime = 0;
+    }
+    if (this.activeType === 'asma_allah') {
+      this.setState('idle', 'none');
+    }
+  }
+
   public stop(): void {
     this.audioPlayNonce++;
     this.lastFailedAttemptKey = null;
@@ -2432,6 +2907,7 @@ class AdhanPlayerManager {
     this.preAdhanPlayNonce++;
     this.iqamaPlayNonce++;
     this.qiyamPlayNonce++;
+    this.asmaPlayNonce++;
     this.autoplayBlocked = false;
     this.qiyamOnEndedCallback = null;
     this.suppressNextAutoDua = false;
@@ -2469,6 +2945,10 @@ class AdhanPlayerManager {
     if (this.qiyamAudio) {
       this.qiyamAudio.pause();
       this.qiyamAudio.currentTime = 0;
+    }
+    if (this.asmaAudio) {
+      this.asmaAudio.pause();
+      this.asmaAudio.currentTime = 0;
     }
     if (this.audioCtx && this.audioCtx.state === 'running') {
       this.audioCtx.suspend();

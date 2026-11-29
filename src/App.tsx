@@ -65,10 +65,13 @@ import { precacheEssentialAudioOnce } from './utils/offlineAudioManager';
 import { loadFastingPreferences, saveFastingPreferences } from './utils/fastingCalculator';
 import { backgroundService } from './utils/backgroundService';
 import {
+  SALAWAT_ANCHOR_STORAGE_KEY,
+  SALAWAT_LAST_FIRED_STORAGE_KEY,
   getNextTimeAfterPeriodicQuietHours,
-  getSalawatSlotInfo,
   isWithinPeriodicQuietHours,
   isWithinTimeWindow,
+  readStoredTimestampMs,
+  writeStoredTimestampMs,
 } from './utils/periodicQuietHours';
 import { useTvRemoteNavigation } from './hooks/useTvRemoteNavigation';
 import {
@@ -79,6 +82,8 @@ import {
   getNativeWidgetInteractiveState,
   isLikelyAndroidTvDevice,
   isNativeAndroidApp,
+  openNativeAppInfoSettings,
+  recordNativeSalawatFired,
   requestNativeExactAlarmPermission,
   requestNativeFullScreenIntentPermission,
   requestNativeIgnoreBatteryOptimizations,
@@ -87,6 +92,10 @@ import {
   subscribeNativeBackButton,
   subscribeNativeResume,
 } from './utils/nativeAndroidBridge';
+import {
+  HomeReliabilityChecklistCard,
+  isAllNativeReliabilityGranted,
+} from './components/HomeReliabilityChecklistCard';
 import {
   CheckinPrayerKey,
   DailyCheckinState,
@@ -135,6 +144,7 @@ import {
   FAJR_ADHAN_SOURCES,
   adhanPlayer,
   getDuaSource,
+  normalizeSalawatVoiceMode,
   resolveValidAdhkarReciterForPeriod,
   SalawatVoiceProfile,
   PreAdhanVoiceProfile,
@@ -435,9 +445,7 @@ export default function App() {
     })(),
     salawatVoiceMode: (() => {
       if (typeof window === 'undefined') return 'rotate';
-      const saved = localStorage.getItem('salawat_voice_mode');
-      const valid = ['rotate', 'mishary', 'dosari', 'muaiqly', 'naqshabandi', 'naqshabandi_radio'];
-      return (saved && valid.includes(saved) ? saved : 'rotate') as UserSettings['salawatVoiceMode'];
+      return normalizeSalawatVoiceMode(localStorage.getItem('salawat_voice_mode'));
     })(),
     salawatScheduleEnabled:
       typeof window !== 'undefined' && localStorage.getItem('salawat_schedule_enabled') !== null
@@ -1554,6 +1562,12 @@ export default function App() {
           });
         }
       }
+      if (
+        typeof nativeState.salawatLastFiredMs === 'number' &&
+        nativeState.salawatLastFiredMs > readStoredTimestampMs(SALAWAT_LAST_FIRED_STORAGE_KEY)
+      ) {
+        writeStoredTimestampMs(SALAWAT_LAST_FIRED_STORAGE_KEY, nativeState.salawatLastFiredMs);
+      }
     };
 
     void handleNativeShortcut();
@@ -1589,6 +1603,7 @@ export default function App() {
       void getNativeNotificationPermission().then((status) => {
         if (!status.requiresPrompt) return;
         void requestNativeNotificationPermission().then((res) => {
+          refreshNativeReliabilityStatus();
           if (res.granted) {
             syncWidgetDataBridge({
               prayerTimes,
@@ -1617,11 +1632,25 @@ export default function App() {
   useEffect(() => {
     if (!isNativeAndroidApp()) return;
     refreshNativeReliabilityStatus();
-    const unsubResume = subscribeNativeResume(refreshNativeReliabilityStatus);
-    window.addEventListener('focus', refreshNativeReliabilityStatus);
+    let resumeFollowupTimer: number | undefined;
+    const refreshOnReturn = () => {
+      refreshNativeReliabilityStatus();
+      window.clearTimeout(resumeFollowupTimer);
+      resumeFollowupTimer = window.setTimeout(refreshNativeReliabilityStatus, 450);
+    };
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'visible') {
+        refreshOnReturn();
+      }
+    };
+    const unsubResume = subscribeNativeResume(refreshOnReturn);
+    window.addEventListener('focus', refreshOnReturn);
+    document.addEventListener('visibilitychange', onVisibilityChange);
     return () => {
+      window.clearTimeout(resumeFollowupTimer);
       unsubResume();
-      window.removeEventListener('focus', refreshNativeReliabilityStatus);
+      window.removeEventListener('focus', refreshOnReturn);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
     };
   }, [refreshNativeReliabilityStatus]);
 
@@ -1958,7 +1987,8 @@ export default function App() {
   // Periodic Salawat upon the Prophet (ﷺ) audio & notification scheduler (strictly on configured intervals & allowed hours)
   useEffect(() => {
     if (!settings.salawatEnabled || settings.meetingModeEnabled) return;
-    const intervalMinutes = settings.salawatIntervalMinutes ?? 10;
+    const intervalMinutes = Math.max(1, Math.round(settings.salawatIntervalMinutes ?? 10));
+    const intervalMs = intervalMinutes * 60_000;
     const quietEnabled = settings.periodicQuietHoursEnabled ?? true;
     const quietStart = settings.periodicQuietStart || '23:00';
     const quietEnd = settings.periodicQuietEnd || '06:00';
@@ -1966,7 +1996,33 @@ export default function App() {
     const scheduleStart = settings.salawatStartTime || '07:00';
     const scheduleEnd = settings.salawatEndTime || '22:00';
 
+    let cancelled = false;
+    let nativeHydrated = !isNativeAndroidApp();
+
+    const syncNativeSalawatTimestamp = async (): Promise<void> => {
+      if (!isNativeAndroidApp()) {
+        nativeHydrated = true;
+        return;
+      }
+      try {
+        const nativeState = await getNativeWidgetInteractiveState();
+        if (
+          nativeState &&
+          typeof nativeState.salawatLastFiredMs === 'number' &&
+          nativeState.salawatLastFiredMs > readStoredTimestampMs(SALAWAT_LAST_FIRED_STORAGE_KEY)
+        ) {
+          writeStoredTimestampMs(SALAWAT_LAST_FIRED_STORAGE_KEY, nativeState.salawatLastFiredMs);
+        }
+      } catch {
+        // ignore native read errors
+      } finally {
+        nativeHydrated = true;
+      }
+    };
+
     const maybeTriggerSalawat = () => {
+      if (cancelled || !nativeHydrated) return;
+
       const now = new Date();
       const nowMs = now.getTime();
 
@@ -1980,37 +2036,32 @@ export default function App() {
         return;
       }
 
-      const { slotEpochMs, slotKey } = getSalawatSlotInfo(now, intervalMinutes);
-      const isWarmSession = nowMs - appMountedAtRef.current > 5000;
-      const maxCatchupMs = isWarmSession ? 45_000 : 10_000;
-
-      if (nowMs < slotEpochMs - 250 || nowMs - slotEpochMs > maxCatchupMs) {
-        return;
-      }
-      if (
-        salawatConfigUpdatedAtRef.current > 0 &&
-        slotEpochMs < salawatConfigUpdatedAtRef.current
-      ) {
+      const storedAnchorMs = readStoredTimestampMs(SALAWAT_ANCHOR_STORAGE_KEY);
+      const lastFiredMs = readStoredTimestampMs(SALAWAT_LAST_FIRED_STORAGE_KEY);
+      if (storedAnchorMs <= 0 && lastFiredMs <= 0) {
+        writeStoredTimestampMs(SALAWAT_ANCHOR_STORAGE_KEY, nowMs);
         return;
       }
 
-      try {
-        if (localStorage.getItem('mihrab_salawat_last_slot_v1') === slotKey) {
-          return;
-        }
-      } catch {
-        // ignore storage errors
+      const effectiveAnchorMs = Math.max(storedAnchorMs, salawatConfigUpdatedAtRef.current);
+      const baselineMs = Math.max(effectiveAnchorMs, lastFiredMs);
+      if (nowMs < baselineMs + intervalMs) {
+        return;
+      }
+
+      // If Sheikh Sayed Al-Naqshabandi (or another Salawat track) is still playing, do not cut it off or chain immediately
+      if (adhanPlayer.getActiveType() === 'salawat' && adhanPlayer.getState() !== 'idle') {
+        writeStoredTimestampMs(SALAWAT_LAST_FIRED_STORAGE_KEY, nowMs);
+        void recordNativeSalawatFired(nowMs);
+        return;
       }
 
       const spokenProfile = adhanPlayer.playSalawat(settings.salawatVoiceMode || 'rotate', {
         isAutoTrigger: true,
       });
       if (spokenProfile) {
-        try {
-          localStorage.setItem('mihrab_salawat_last_slot_v1', slotKey);
-        } catch {
-          // ignore storage errors
-        }
+        writeStoredTimestampMs(SALAWAT_LAST_FIRED_STORAGE_KEY, nowMs);
+        void recordNativeSalawatFired(nowMs);
         setActiveSalawatToast(spokenProfile);
         void backgroundService.sendSalawatNotification(
           spokenProfile.nameAr,
@@ -2020,17 +2071,25 @@ export default function App() {
       }
     };
 
-    maybeTriggerSalawat();
+    const boot = async () => {
+      await syncNativeSalawatTimestamp();
+      if (!cancelled) {
+        maybeTriggerSalawat();
+      }
+    };
+    void boot();
+
     const timer = window.setInterval(maybeTriggerSalawat, 1000);
     const onVisibilityOrFocus = () => {
       if (typeof document !== 'undefined' && !document.hidden) {
-        maybeTriggerSalawat();
+        void boot();
       }
     };
     window.addEventListener('focus', onVisibilityOrFocus);
     document.addEventListener('visibilitychange', onVisibilityOrFocus);
 
     return () => {
+      cancelled = true;
       window.clearInterval(timer);
       window.removeEventListener('focus', onVisibilityOrFocus);
       document.removeEventListener('visibilitychange', onVisibilityOrFocus);
@@ -2562,7 +2621,9 @@ export default function App() {
           newSettings.salawatEndTime !== settings.salawatEndTime);
 
       if (salawatScheduleChanged) {
-        salawatConfigUpdatedAtRef.current = Date.now();
+        const updatedAt = Date.now();
+        salawatConfigUpdatedAtRef.current = updatedAt;
+        writeStoredTimestampMs(SALAWAT_ANCHOR_STORAGE_KEY, updatedAt);
       }
       if (typeof newSettings.salawatEnabled === 'boolean') {
         localStorage.setItem('salawat_enabled', String(newSettings.salawatEnabled));
@@ -2571,7 +2632,9 @@ export default function App() {
         localStorage.setItem('salawat_interval_minutes', String(newSettings.salawatIntervalMinutes));
       }
       if (newSettings.salawatVoiceMode) {
-        localStorage.setItem('salawat_voice_mode', newSettings.salawatVoiceMode);
+        const normalizedSalawatVoice = normalizeSalawatVoiceMode(newSettings.salawatVoiceMode);
+        updated.salawatVoiceMode = normalizedSalawatVoice;
+        localStorage.setItem('salawat_voice_mode', normalizedSalawatVoice);
       }
       if (typeof newSettings.salawatScheduleEnabled === 'boolean') {
         localStorage.setItem('salawat_schedule_enabled', String(newSettings.salawatScheduleEnabled));
@@ -3200,109 +3263,33 @@ export default function App() {
             </div>
           )}
 
-          {isNativeAndroidApp() &&
-            settings.notificationsEnabled !== false &&
+          {activeTab === 'times' &&
+            isNativeAndroidApp() &&
             !isReliabilityBannerDismissed &&
             nativeReliabilityStatus &&
-            (!nativeReliabilityStatus.notificationsGranted ||
-              !nativeReliabilityStatus.exactAlarmsGranted ||
-              !nativeReliabilityStatus.fullScreenIntentGranted ||
-              !nativeReliabilityStatus.batteryOptimizationIgnored) && (
-              <div
-                dir="rtl"
-                className="mb-4 rounded-2xl border border-[#fbbf24]/55 bg-[#041f18]/95 p-3.5 sm:p-4 shadow-[0_8px_24px_rgba(0,0,0,0.45)] text-right"
-              >
-                <div className="flex items-start justify-between gap-3">
-                  <div className="flex items-start gap-2.5 min-w-0">
-                    <div className="w-9 h-9 rounded-xl bg-[#073329] border border-[#fbbf24]/50 flex items-center justify-center text-[#fbbf24] shrink-0 mt-0.5">
-                      <ShieldAlert className="w-5 h-5" />
-                    </div>
-                    <div className="space-y-1 min-w-0">
-                      <h4 className="text-xs sm:text-sm font-bold text-[#fbbf24]">
-                        تأكيد عمل الأذان والشاشة الكاملة عند إغلاق التطبيق
-                      </h4>
-                      <p className="text-[11px] sm:text-xs text-slate-300 leading-relaxed">
-                        لضمان ظهور الأذان وصوته في وقته الدقيق حتى عند إغلاق التطبيق أو قفل الشاشة، فعّل الأذونات الناقصة أدناه:
-                      </p>
-                      <div className="flex flex-wrap items-center gap-2 pt-1.5">
-                        {!nativeReliabilityStatus.notificationsGranted && (
-                          <button
-                            type="button"
-                            onClick={() =>
-                              void requestNativeNotificationPermission().then(
-                                refreshNativeReliabilityStatus
-                              )
-                            }
-                            className="min-h-[36px] px-3 py-1.5 rounded-xl bg-[#fbbf24] text-slate-950 text-xs font-black whitespace-nowrap"
-                          >
-                            تفعيل الإشعارات
-                          </button>
-                        )}
-                        {!nativeReliabilityStatus.exactAlarmsGranted && (
-                          <button
-                            type="button"
-                            onClick={() =>
-                              void requestNativeExactAlarmPermission().then(
-                                refreshNativeReliabilityStatus
-                              )
-                            }
-                            className="min-h-[36px] px-3 py-1.5 rounded-xl bg-[#fbbf24] text-slate-950 text-xs font-black whitespace-nowrap"
-                          >
-                            السماح بالمنبه الدقيق
-                          </button>
-                        )}
-                        {!nativeReliabilityStatus.fullScreenIntentGranted && (
-                          <button
-                            type="button"
-                            onClick={() =>
-                              void requestNativeFullScreenIntentPermission().then(
-                                refreshNativeReliabilityStatus
-                              )
-                            }
-                            className="min-h-[36px] px-3 py-1.5 rounded-xl bg-[#fbbf24] text-slate-950 text-xs font-black whitespace-nowrap"
-                          >
-                            شاشة الأذان فوق القفل
-                          </button>
-                        )}
-                        {!nativeReliabilityStatus.batteryOptimizationIgnored && (
-                          <button
-                            type="button"
-                            onClick={() =>
-                              void requestNativeIgnoreBatteryOptimizations().then(
-                                refreshNativeReliabilityStatus
-                              )
-                            }
-                            className="min-h-[36px] px-3 py-1.5 rounded-xl bg-[#073329] border border-[#fbbf24]/55 text-[#fbbf24] text-xs font-bold whitespace-nowrap"
-                          >
-                            استثناء البطارية في الخلفية
-                          </button>
-                        )}
-                        {!nativeReliabilityStatus.overlayGranted && (
-                          <button
-                            type="button"
-                            onClick={() =>
-                              void requestNativeOverlayPermission().then(
-                                refreshNativeReliabilityStatus
-                              )
-                            }
-                            className="min-h-[36px] px-3 py-1.5 rounded-xl bg-[#031713] border border-[#e5b869]/35 text-slate-200 text-xs font-semibold whitespace-nowrap"
-                          >
-                            الظهور فوق التطبيقات (اختياري)
-                          </button>
-                        )}
-                      </div>
-                    </div>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => setIsReliabilityBannerDismissed(true)}
-                    aria-label="إخفاء تنبيه أذونات الخلفية"
-                    className="w-8 h-8 rounded-lg bg-[#031713] border border-[#e5b869]/30 text-slate-300 hover:text-white flex items-center justify-center shrink-0"
-                  >
-                    <X className="w-4 h-4" />
-                  </button>
-                </div>
-              </div>
+            !isAllNativeReliabilityGranted(nativeReliabilityStatus) && (
+              <HomeReliabilityChecklistCard
+                status={nativeReliabilityStatus}
+                onRequestNotifications={() =>
+                  requestNativeNotificationPermission().then(() => refreshNativeReliabilityStatus())
+                }
+                onRequestExactAlarms={() =>
+                  requestNativeExactAlarmPermission().then(() => refreshNativeReliabilityStatus())
+                }
+                onRequestFullScreenIntent={() =>
+                  requestNativeFullScreenIntentPermission().then(() => refreshNativeReliabilityStatus())
+                }
+                onRequestBatteryOptimization={() =>
+                  requestNativeIgnoreBatteryOptimizations().then(() => refreshNativeReliabilityStatus())
+                }
+                onRequestOverlay={() =>
+                  requestNativeOverlayPermission().then(() => refreshNativeReliabilityStatus())
+                }
+                onOpenAppInfoSettings={() =>
+                  openNativeAppInfoSettings().then(() => refreshNativeReliabilityStatus())
+                }
+                onDismiss={() => setIsReliabilityBannerDismissed(true)}
+              />
             )}
 
           {activeTab === 'times' && (

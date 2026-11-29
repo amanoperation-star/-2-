@@ -9,6 +9,7 @@ import {
   Share2,
   Loader2,
   Download,
+  Volume2,
 } from 'lucide-react';
 import {
   ALL_99_NAMES_OF_ALLAH,
@@ -563,7 +564,21 @@ export const QuranSection: React.FC = () => {
           <section className="rounded-2xl bg-[#0C2A21] border border-[#D4AF37]/35 p-4 space-y-3.5">
             <div className="flex items-center justify-between gap-2">
               <span className="text-xs font-bold text-[#F3D078]">معايشة أسماء الله الحسنى</span>
-              <div className="flex items-center gap-1.5">
+              <div className="flex items-center gap-1.5 flex-wrap">
+                <button
+                  type="button"
+                  onClick={() => {
+                    window.dispatchEvent(
+                      new CustomEvent('mihrab_open_asma_modal', {
+                        detail: { autoPlay: true },
+                      })
+                    );
+                  }}
+                  className="min-h-[34px] px-2.5 py-1 rounded-lg royal-gold-foil text-[11px] font-black flex items-center gap-1"
+                >
+                  <Volume2 className="w-3.5 h-3.5" />
+                  <span>استماع الـ ٩٩</span>
+                </button>
                 <button
                   type="button"
                   onClick={() =>
@@ -1119,7 +1134,7 @@ export const QuranSection: React.FC = () => {
             className="w-full max-w-2xl max-h-[90vh] rounded-3xl bg-[#071E17] border-2 border-[#D4AF37]/60 flex flex-col overflow-hidden text-right shadow-2xl"
           >
             <div className="shrink-0 px-5 py-4 border-b border-[#D4AF37]/25 space-y-3">
-              <div className="flex items-center justify-between">
+              <div className="flex items-center justify-between gap-2">
                 <div>
                   <h3 className="font-amiri text-xl font-bold text-[#F3D078]">
                     أسماء الله الحسنى (٩٩ اسماً)
@@ -1128,13 +1143,30 @@ export const QuranSection: React.FC = () => {
                     اضغط على أي اسم لمعايشته والدعاء به في بطاقة اسم اليوم
                   </p>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => setIsAllNamesOpen(false)}
-                  className="min-w-[40px] min-h-[40px] rounded-xl bg-[#0C2A21] border border-[#D4AF37]/35 text-slate-200 flex items-center justify-center"
-                >
-                  <X className="w-5 h-5" />
-                </button>
+                <div className="flex items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setIsAllNamesOpen(false);
+                      window.dispatchEvent(
+                        new CustomEvent('mihrab_open_asma_modal', {
+                          detail: { autoPlay: true },
+                        })
+                      );
+                    }}
+                    className="min-h-[40px] px-3 py-1.5 rounded-xl royal-gold-foil text-xs font-black flex items-center gap-1.5"
+                  >
+                    <Volume2 className="w-4 h-4" />
+                    <span>تشغيل النافذة</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setIsAllNamesOpen(false)}
+                    className="min-w-[40px] min-h-[40px] rounded-xl bg-[#0C2A21] border border-[#D4AF37]/35 text-slate-200 flex items-center justify-center"
+                  >
+                    <X className="w-5 h-5" />
+                  </button>
+                </div>
               </div>
 
               <div className="relative">

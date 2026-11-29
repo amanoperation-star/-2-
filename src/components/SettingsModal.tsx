@@ -63,11 +63,17 @@ import {
   getAdhkarSourceLabel,
   resolveValidAdhkarReciterForPeriod,
   SALAWAT_SHEIKH_VOICES,
+  SalawatVoiceModeOption,
   SalawatVoiceProfile,
+  normalizeSalawatVoiceMode,
   PRE_ADHAN_SHEIKH_VOICES,
   PreAdhanVoiceProfile,
   IQAMA_SHEIKH_VOICES,
   IqamaVoiceProfile,
+  ASMA_ALLAH_VOICES,
+  AsmaAllahVoiceModeOption,
+  AsmaAllahVoiceProfile,
+  normalizeAsmaAllahVoiceMode,
   AudioPlayerState,
 } from '../utils/audioAdhan';
 import {
@@ -140,6 +146,7 @@ interface SettingsModalProps {
   onTestPostPrayerCheckin?: () => void;
   onOpenFullScreenAdhanSimulation?: () => void;
   onOpenScheduledAdhkarModal?: (period: 'morning' | 'evening') => void;
+  onOpenAsmaAllahModal?: (options?: { autoPlay?: boolean; voiceMode?: AsmaAllahVoiceModeOption }) => void;
 }
 
 export const SettingsModal: React.FC<SettingsModalProps> = ({
@@ -166,6 +173,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   onTestPostPrayerCheckin,
   onOpenFullScreenAdhanSimulation,
   onOpenScheduledAdhkarModal,
+  onOpenAsmaAllahModal,
 }) => {
   const [internalWidgetConfig, setInternalWidgetConfig] = useState<WidgetStudioConfig>(() =>
     loadWidgetConfig()
@@ -270,13 +278,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [periodicPreviewFeedback, setPeriodicPreviewFeedback] = useState<string | null>(null);
   const [salawatEnabled, setSalawatEnabled] = useState<boolean>(settings.salawatEnabled ?? true);
   const [salawatInterval, setSalawatInterval] = useState<5 | 10 | 15 | 30 | 60>(settings.salawatIntervalMinutes ?? 10);
-  const [salawatVoiceMode, setSalawatVoiceMode] = useState<
-    'rotate' | 'mishary' | 'dosari' | 'muaiqly' | 'naqshabandi' | 'naqshabandi_radio'
-  >(
-    settings.salawatVoiceMode &&
-      ['rotate', 'mishary', 'dosari', 'muaiqly', 'naqshabandi', 'naqshabandi_radio'].includes(settings.salawatVoiceMode)
-      ? settings.salawatVoiceMode
-      : 'rotate'
+  const [salawatVoiceMode, setSalawatVoiceMode] = useState<SalawatVoiceModeOption>(
+    normalizeSalawatVoiceMode(settings.salawatVoiceMode)
   );
   const [salawatScheduleEnabled, setSalawatScheduleEnabled] = useState<boolean>(
     Boolean(settings.salawatScheduleEnabled)
@@ -301,6 +304,24 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [previewingSalawatId, setPreviewingSalawatId] = useState<string | null>(null);
   const [salawatErrorMsg, setSalawatErrorMsg] = useState<string | null>(null);
   const [adhkarErrorMsg, setAdhkarErrorMsg] = useState<string | null>(null);
+  const [asmaAllahEnabled, setAsmaAllahEnabled] = useState<boolean>(settings.asmaAllahEnabled ?? true);
+  const [asmaAllahScheduleMode, setAsmaAllahScheduleMode] = useState<'daily' | 'interval'>(
+    settings.asmaAllahScheduleMode === 'interval' ? 'interval' : 'daily'
+  );
+  const [asmaAllahDailyTime, setAsmaAllahDailyTime] = useState<string>(
+    settings.asmaAllahDailyTime || '08:00'
+  );
+  const [asmaAllahIntervalHours, setAsmaAllahIntervalHours] = useState<2 | 3 | 4 | 6 | 12>(
+    settings.asmaAllahIntervalHours ?? 4
+  );
+  const [asmaAllahVoiceMode, setAsmaAllahVoiceMode] = useState<AsmaAllahVoiceModeOption>(
+    normalizeAsmaAllahVoiceMode(settings.asmaAllahVoiceMode)
+  );
+  const [asmaAllahRespectQuietHours, setAsmaAllahRespectQuietHours] = useState<boolean>(
+    settings.asmaAllahRespectQuietHours ?? true
+  );
+  const [previewingAsmaId, setPreviewingAsmaId] = useState<string | null>(null);
+  const [asmaErrorMsg, setAsmaErrorMsg] = useState<string | null>(null);
 
   // Iqama Voice & Auto-Play State
   const [iqamaAutoPlayEnabled, setIqamaAutoPlayEnabled] = useState<boolean>(settings.iqamaAutoPlayEnabled ?? true);
@@ -428,6 +449,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           setSalawatErrorMsg(msg);
         } else if (errType === 'adhkar') {
           setAdhkarErrorMsg(msg);
+        } else if (errType === 'asma_allah') {
+          setAsmaErrorMsg(msg);
         }
       },
       onUnlocked: () => setIsAudioUnlocked(true),
@@ -467,6 +490,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       setActiveSettingsTab(initialTab || 'general');
       setSalawatErrorMsg(null);
       setAdhkarErrorMsg(null);
+      setAsmaErrorMsg(null);
       const s = settingsRef.current;
       const loc = currentLocationRef.current;
       setSelectedBgId(s.activeBackgroundId || 'makkah_live');
@@ -543,15 +567,16 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       }
       setSalawatEnabled(s.salawatEnabled ?? true);
       setSalawatInterval(s.salawatIntervalMinutes ?? 10);
-      setSalawatVoiceMode(
-        s.salawatVoiceMode &&
-          ['rotate', 'mishary', 'dosari', 'muaiqly', 'naqshabandi', 'naqshabandi_radio'].includes(s.salawatVoiceMode)
-          ? s.salawatVoiceMode
-          : 'rotate'
-      );
+      setSalawatVoiceMode(normalizeSalawatVoiceMode(s.salawatVoiceMode));
       setSalawatScheduleEnabled(Boolean(s.salawatScheduleEnabled));
       setSalawatStartTime(s.salawatStartTime || '07:00');
       setSalawatEndTime(s.salawatEndTime || '22:00');
+      setAsmaAllahEnabled(s.asmaAllahEnabled ?? true);
+      setAsmaAllahScheduleMode(s.asmaAllahScheduleMode === 'interval' ? 'interval' : 'daily');
+      setAsmaAllahDailyTime(s.asmaAllahDailyTime || '08:00');
+      setAsmaAllahIntervalHours(s.asmaAllahIntervalHours ?? 4);
+      setAsmaAllahVoiceMode(normalizeAsmaAllahVoiceMode(s.asmaAllahVoiceMode));
+      setAsmaAllahRespectQuietHours(s.asmaAllahRespectQuietHours ?? true);
       setPreAdhanVoiceMode(
         s.preAdhanVoiceMode &&
           ['rotate', 'mishary', 'dosari', 'muaiqly', 'minshawi', 'abdulbasit', 'qatami'].includes(
@@ -815,6 +840,22 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     }
   };
 
+  const handleToggleAsmaPreview = (voiceIdOrMode: AsmaAllahVoiceModeOption) => {
+    setAsmaErrorMsg(null);
+    if (
+      (playerState === 'playing' || playerState === 'loading') &&
+      activeAudioType === 'asma_allah' &&
+      previewingAsmaId === voiceIdOrMode
+    ) {
+      adhanPlayer.stopAsmaAllah();
+      setPreviewingAsmaId(null);
+      return;
+    }
+
+    setPreviewingAsmaId(voiceIdOrMode);
+    void adhanPlayer.playAsmaAllah(voiceIdOrMode, { isAutoTrigger: false });
+  };
+
   const handleToggleIqamaPreview = (voiceIdOrMode: string = iqamaVoiceMode, prayerNameAr?: string) => {
     if (
       (playerState === 'playing' || playerState === 'loading') &&
@@ -939,6 +980,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       salawatScheduleEnabled,
       salawatStartTime,
       salawatEndTime,
+      asmaAllahEnabled,
+      asmaAllahScheduleMode,
+      asmaAllahDailyTime,
+      asmaAllahIntervalHours,
+      asmaAllahVoiceMode,
+      asmaAllahRespectQuietHours,
       cityId: chosenCity.id,
       lastThirdNightEnabled: lastThirdEnabled,
       lastThirdNightMode: lastThirdMode,
@@ -5371,7 +5418,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   </div>
                   <span className="text-[11px] text-slate-400 block mt-0.5">
                     {salawatScheduleEnabled
-                      ? `يعمل فقط من ${formatQuietTime12Ar(salawatStartTime)} إلى ${formatQuietTime12Ar(salawatEndTime)} على رأس كل ${salawatInterval} د`
+                      ? `يعمل فقط من ${formatQuietTime12Ar(salawatStartTime)} إلى ${formatQuietTime12Ar(salawatEndTime)} كل ${salawatInterval} د بانتظام`
                       : periodicQuietHoursEnabled
                         ? `يتوقف تلقائياً أثناء فترة الهدوء الليلية (${formatQuietTime12Ar(periodicQuietStart)} – ${formatQuietTime12Ar(periodicQuietEnd)})`
                         : 'يعمل في أوقاته المحددة بالساعة الدقيقة'}
@@ -5464,10 +5511,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 </span>
                 <div className="flex-1 text-right">
                   <div className="text-sm font-bold text-white font-amiri">
-                    التبديل التلقائي بين أصوات الشيوخ الخمسة (أصوات حقيقية)
+                    التبديل التلقائي بين أصوات الشيوخ العشرة (أصوات حقيقية)
                   </div>
                   <div className="text-[11px] text-slate-300 mt-0.5">
-                    يتغيّر صوت الشيخ الحقيقي تلقائياً في كل مرة (العفاسي · الدوسري · المعيقلي · النقشبندي الكامل · النقشبندي إذاعة القرآن)
+                    يتغيّر صوت الشيخ الحقيقي تلقائياً في كل مرة (العفاسي · الدوسري · المعيقلي · عبد الباسط · المنشاوي · القطامي · الحصري · الغامدي · فارس عباد · النقشبندي إذاعة القرآن)
                   </div>
                 </div>
                 <span
@@ -5568,7 +5615,308 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             </div>
           </div>
 
-          {/* 6. Calculation Method & City */}
+          {/* 6. Scheduled Asma ul Husna Synchronized Window (Radio & TV + Calm Sheikh) */}
+          <div className="p-5 rounded-2xl bg-[#03201a]/85 border border-[#e5b869]/35 space-y-4 shadow-lg">
+            <div className="flex items-center justify-between flex-wrap gap-2">
+              <div className="flex items-center gap-2 flex-wrap">
+                <button
+                  type="button"
+                  onClick={() => {
+                    onClose();
+                    onOpenAsmaAllahModal?.({
+                      autoPlay: true,
+                      voiceMode: asmaAllahVoiceMode,
+                    });
+                  }}
+                  className="text-xs px-3.5 py-2 rounded-xl bg-[#052921] border border-[#e5b869]/40 text-[#fbbf24] hover:bg-[#07382e] flex items-center gap-1.5 font-bold transition-all"
+                >
+                  <Sparkles className="w-3.5 h-3.5" />
+                  <span>فتح النافذة والاستماع الآن</span>
+                </button>
+                {isNativeAndroidApp() && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      void testNativeBackgroundAlarm('asma_allah');
+                    }}
+                    className="text-xs px-3.5 py-2 rounded-xl bg-gradient-to-r from-[#fbbf24] to-[#d4af37] text-slate-950 font-black hover:brightness-105 flex items-center gap-1.5 transition-all"
+                  >
+                    <BellRing className="w-3.5 h-3.5" />
+                    <span>تجربة النافذة على شاشة القفل</span>
+                  </button>
+                )}
+              </div>
+
+              <div className="flex items-center gap-2 text-[#fbbf24] font-bold text-base font-amiri">
+                <span className="text-lg">6. نافذة أسماء الله الحسنى المجدولة (الإذاعة والتلفزيون والشيخ الهادئ)</span>
+                <Sparkles className="w-5 h-5 text-[#fbbf24]" />
+              </div>
+            </div>
+
+            {asmaErrorMsg && (
+              <div className="p-3 rounded-xl bg-amber-950/70 border border-amber-500/40 text-amber-200 text-xs text-right">
+                {asmaErrorMsg}
+              </div>
+            )}
+
+            {/* Enable / Disable Asma ul Husna Scheduler */}
+            <div className="flex items-center justify-between gap-3 p-3.5 rounded-xl bg-[#041814] border border-[#e5b869]/25">
+              <label className="relative inline-flex items-center cursor-pointer shrink-0">
+                <input
+                  type="checkbox"
+                  checked={asmaAllahEnabled}
+                  onChange={(e) => {
+                    const checked = e.target.checked;
+                    setAsmaAllahEnabled(checked);
+                    onUpdateSettings({ asmaAllahEnabled: checked });
+                  }}
+                  className="sr-only peer"
+                />
+                <div className="w-11 h-6 bg-slate-800 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full rtl:peer-checked:after:-translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:start-[2px] after:bg-white after:border-slate-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-gradient-to-r peer-checked:from-[#fbbf24] peer-checked:to-emerald-500"></div>
+              </label>
+              <div className="text-right">
+                <span className="text-xs sm:text-sm text-slate-100 font-bold block">
+                  تفعيل التشغيل التلقائي لأسماء الله الحسنى مع نافذة الأسماء الـ ٩٩
+                </span>
+                <span className="text-[11px] text-slate-400">
+                  تفتح نافذة تعرِض الأسماء الحسنى الـ ٩٩ متزامنةً مع الصوت داخل التطبيق وفوق شاشة الهاتف عند حلول الموعد
+                </span>
+              </div>
+            </div>
+
+            {/* Schedule Mode: Daily Specific Time OR Repeating Periodic Interval */}
+            <div className="p-3.5 rounded-xl bg-[#041814] border border-[#e5b869]/25 space-y-3">
+              <div className="text-xs font-bold text-[#e5b869] text-right">
+                تحديد موعد التشغيل:
+              </div>
+              <div className="grid grid-cols-2 gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAsmaAllahScheduleMode('daily');
+                    onUpdateSettings({ asmaAllahScheduleMode: 'daily' });
+                  }}
+                  className={`min-h-[44px] px-3 py-2 rounded-xl border text-xs font-bold transition-all ${
+                    asmaAllahScheduleMode === 'daily'
+                      ? 'bg-[#fbbf24]/20 border-[#fbbf24] text-[#fbbf24] ring-1 ring-[#fbbf24]/30'
+                      : 'bg-[#02120e] border-[#e5b869]/25 text-slate-300 hover:border-[#e5b869]/60'
+                  }`}
+                >
+                  وقت يومي محدد
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAsmaAllahScheduleMode('interval');
+                    onUpdateSettings({ asmaAllahScheduleMode: 'interval' });
+                  }}
+                  className={`min-h-[44px] px-3 py-2 rounded-xl border text-xs font-bold transition-all ${
+                    asmaAllahScheduleMode === 'interval'
+                      ? 'bg-[#fbbf24]/20 border-[#fbbf24] text-[#fbbf24] ring-1 ring-[#fbbf24]/30'
+                      : 'bg-[#02120e] border-[#e5b869]/25 text-slate-300 hover:border-[#e5b869]/60'
+                  }`}
+                >
+                  تكرار دوري كل ساعات
+                </button>
+              </div>
+
+              {asmaAllahScheduleMode === 'daily' ? (
+                <div className="flex items-center justify-between gap-3 p-3 rounded-xl bg-[#02120e] border border-[#e5b869]/20">
+                  <input
+                    type="time"
+                    dir="ltr"
+                    value={asmaAllahDailyTime}
+                    onChange={(e) => {
+                      const val = e.target.value || '08:00';
+                      setAsmaAllahDailyTime(val);
+                      onUpdateSettings({ asmaAllahDailyTime: val });
+                    }}
+                    className="bg-[#06261f] border border-[#e5b869]/40 rounded-lg px-3 py-2 text-sm font-mono font-bold text-[#fbbf24] tabular-nums focus:outline-none focus:border-[#fbbf24]"
+                  />
+                  <div className="text-right">
+                    <div className="text-xs font-bold text-white">الساعة المحددة يومياً</div>
+                    <div className="text-[11px] text-emerald-300 tabular-nums">
+                      تفتح النافذة تلقائياً الساعة {formatQuietTime12Ar(asmaAllahDailyTime)}
+                    </div>
+                  </div>
+                </div>
+              ) : (
+                <div className="space-y-2 pt-1">
+                  <div className="text-xs text-slate-300 text-right">
+                    التكرار التلقائي كل:
+                  </div>
+                  <div className="grid grid-cols-5 gap-2">
+                    {([2, 3, 4, 6, 12] as const).map((hrs) => {
+                      const active = asmaAllahIntervalHours === hrs;
+                      return (
+                        <button
+                          key={hrs}
+                          type="button"
+                          onClick={() => {
+                            setAsmaAllahIntervalHours(hrs);
+                            onUpdateSettings({ asmaAllahIntervalHours: hrs });
+                          }}
+                          className={`min-h-[42px] py-2 rounded-xl border text-xs font-bold tabular-nums transition-all ${
+                            active
+                              ? 'bg-[#fbbf24]/20 border-[#fbbf24] text-[#fbbf24]'
+                              : 'bg-[#02120e] border-[#e5b869]/25 text-slate-300 hover:border-[#e5b869]/60'
+                          }`}
+                        >
+                          {hrs} س
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
+              {/* Respect Periodic Quiet Hours */}
+              <div className="flex items-center justify-between gap-3 pt-2 border-t border-[#e5b869]/15">
+                <label className="relative inline-flex items-center cursor-pointer shrink-0">
+                  <input
+                    type="checkbox"
+                    checked={asmaAllahRespectQuietHours}
+                    onChange={(e) => {
+                      const checked = e.target.checked;
+                      setAsmaAllahRespectQuietHours(checked);
+                      onUpdateSettings({ asmaAllahRespectQuietHours: checked });
+                    }}
+                    className="sr-only peer"
+                  />
+                  <div className="w-11 h-6 bg-slate-800 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full rtl:peer-checked:after:-translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:start-[2px] after:bg-white after:border-slate-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-gradient-to-r peer-checked:from-[#fbbf24] peer-checked:to-emerald-500"></div>
+                </label>
+                <div className="text-right">
+                  <div className="text-xs font-bold text-slate-200">
+                    احترام ساعات الهدوء الليلية ({formatQuietTime12Ar(periodicQuietStart)} – {formatQuietTime12Ar(periodicQuietEnd)})
+                  </div>
+                  <div className="text-[11px] text-slate-400">
+                    لا يُشغّل صوت أسماء الله الحسنى أثناء ساعات النوم المحددة
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            {/* Asma ul Husna Voice Selection */}
+            <div className="space-y-2.5">
+              <div className="text-xs font-bold text-[#e5b869] text-right">
+                اختيار الصوت المفضل لأسماء الله الحسنى:
+              </div>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setAsmaAllahVoiceMode('rotate');
+                  onUpdateSettings({ asmaAllahVoiceMode: 'rotate' });
+                }}
+                className={`w-full p-3.5 rounded-2xl border text-right transition-all flex items-center justify-between gap-3 ${
+                  asmaAllahVoiceMode === 'rotate'
+                    ? 'bg-gradient-to-br from-[#073f34] to-[#03221c] border-[#fbbf24] ring-2 ring-[#e5b869]/40'
+                    : 'bg-[#041814]/90 border-[#e5b869]/20 hover:border-[#e5b869]/50'
+                }`}
+              >
+                <span className="px-2.5 py-1 rounded-lg bg-[#fbbf24]/20 border border-[#fbbf24]/40 text-[#fbbf24] text-[11px] font-bold shrink-0">
+                  تبديل تلقائي
+                </span>
+                <div className="flex-1 text-right">
+                  <div className="text-sm font-bold text-white font-amiri">
+                    التبديل التلقائي بين تسجيل الإذاعة والتلفزيون والشيخ الهادئ
+                  </div>
+                  <div className="text-[11px] text-slate-300 mt-0.5">
+                    يجمع بين الأصالة الكلاسيكية لإذاعة وتلفزيون مصر وصوت الشيخ مشاري العفاسي الهادئ
+                  </div>
+                </div>
+                <span
+                  className={`w-4 h-4 rounded-full border flex items-center justify-center shrink-0 ${
+                    asmaAllahVoiceMode === 'rotate' ? 'border-[#fbbf24] bg-[#fbbf24]/25' : 'border-slate-600'
+                  }`}
+                >
+                  {asmaAllahVoiceMode === 'rotate' && <span className="w-2 h-2 rounded-full bg-[#fbbf24]" />}
+                </span>
+              </button>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                {ASMA_ALLAH_VOICES.map((voice: AsmaAllahVoiceProfile) => {
+                  const isSelected = asmaAllahVoiceMode === voice.id;
+                  const isThisPlaying =
+                    playerState === 'playing' &&
+                    activeAudioType === 'asma_allah' &&
+                    previewingAsmaId === voice.id;
+                  const isThisLoading =
+                    playerState === 'loading' &&
+                    activeAudioType === 'asma_allah' &&
+                    previewingAsmaId === voice.id;
+                  return (
+                    <div
+                      key={voice.id}
+                      onClick={() => {
+                        setAsmaAllahVoiceMode(voice.id);
+                        onUpdateSettings({ asmaAllahVoiceMode: voice.id });
+                      }}
+                      role="button"
+                      tabIndex={0}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' || e.key === ' ') {
+                          e.preventDefault();
+                          setAsmaAllahVoiceMode(voice.id);
+                          onUpdateSettings({ asmaAllahVoiceMode: voice.id });
+                        }
+                      }}
+                      className={`p-3 rounded-xl border text-right transition-all cursor-pointer flex items-center justify-between gap-2.5 ${
+                        isSelected
+                          ? 'bg-gradient-to-br from-[#073f34] to-[#03221c] border-[#fbbf24] ring-1 ring-[#e5b869]/40'
+                          : 'bg-[#041814]/90 border-[#e5b869]/20 hover:border-[#e5b869]/50'
+                      }`}
+                    >
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          handleToggleAsmaPreview(voice.id);
+                        }}
+                        className={`min-h-[36px] px-2.5 py-1.5 rounded-lg border text-[11px] font-bold flex items-center gap-1 shrink-0 transition-all ${
+                          isThisPlaying || isThisLoading
+                            ? 'bg-[#fbbf24] text-slate-950 border-[#fbbf24]'
+                            : 'bg-[#031914] text-[#fbbf24] border-[#e5b869]/35 hover:border-[#fbbf24]'
+                        }`}
+                      >
+                        {isThisLoading ? (
+                          <>
+                            <Loader2 className="w-3 h-3 animate-spin" />
+                            <span>تحضير...</span>
+                          </>
+                        ) : isThisPlaying ? (
+                          <>
+                            <Square className="w-3 h-3 fill-current" />
+                            <span>إيقاف</span>
+                          </>
+                        ) : (
+                          <>
+                            <Play className="w-3 h-3 fill-current" />
+                            <span>استماع</span>
+                          </>
+                        )}
+                      </button>
+
+                      <div className="flex-1 min-w-0 text-right">
+                        <div className="text-xs font-bold text-white truncate">{voice.nameAr}</div>
+                        <div className="text-[11px] text-slate-400 truncate mt-0.5">{voice.styleAr}</div>
+                      </div>
+
+                      <span
+                        className={`w-3.5 h-3.5 rounded-full border flex items-center justify-center shrink-0 ${
+                          isSelected ? 'border-[#fbbf24] bg-[#fbbf24]/25' : 'border-slate-600'
+                        }`}
+                      >
+                        {isSelected && <span className="w-1.5 h-1.5 rounded-full bg-[#fbbf24]" />}
+                      </span>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          </div>
+
+          {/* 7. Calculation Method & City */}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div className="p-5 rounded-2xl bg-[#03201a]/85 border border-[#e5b869]/35 space-y-3 shadow-lg">
               <label className="flex items-center justify-end gap-2 text-[#fbbf24] font-bold text-base font-amiri">

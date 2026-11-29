@@ -322,11 +322,17 @@ public class WidgetBridgePlugin extends Plugin {
 
     @PluginMethod
     public void testBackgroundAlarmNow(PluginCall call) {
-        Context context = getContext();
-        String type = call.getString("type", "salawat");
-        BackgroundAlarmReceiver.triggerTestFromUi(context, type);
+        boolean triggered = false;
+        try {
+            Context context = getActivity() != null ? getActivity() : getContext();
+            String type = call.getString("type", "salawat");
+            BackgroundAlarmReceiver.triggerTestFromUi(context, type);
+            triggered = true;
+        } catch (Throwable ignored) {
+            triggered = false;
+        }
         JSObject res = new JSObject();
-        res.put("triggered", true);
+        res.put("triggered", triggered);
         call.resolve(res);
     }
 
@@ -479,6 +485,21 @@ public class WidgetBridgePlugin extends Plugin {
             prefs.getBoolean(PrayerWidgetHelper.KEY_QUIET_OVERRIDE_ACTIVE, false)
         );
         res.put("quietUpdatedAtMs", prefs.getLong(PrayerWidgetHelper.KEY_QUIET_UPDATED_MS, 0L));
+        res.put("salawatLastFiredMs", BackgroundReminderScheduler.getSalawatLastFiredMs(context));
+        call.resolve(res);
+    }
+
+    @PluginMethod
+    public void recordSalawatFired(PluginCall call) {
+        Context context = getContext();
+        long nowMs = System.currentTimeMillis();
+        long firedAtMs = call.getData() != null ? call.getData().optLong("firedAtMs", nowMs) : nowMs;
+        if (firedAtMs <= 0L) {
+            firedAtMs = nowMs;
+        }
+        BackgroundReminderScheduler.recordSalawatFired(context, firedAtMs);
+        JSObject res = new JSObject();
+        res.put("recorded", true);
         call.resolve(res);
     }
 

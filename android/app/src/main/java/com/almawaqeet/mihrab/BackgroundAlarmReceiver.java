@@ -1,5 +1,6 @@
 package com.almawaqeet.mihrab;
 
+import android.app.Activity;
 import android.app.ActivityOptions;
 import android.app.KeyguardManager;
 import android.app.PendingIntent;
@@ -42,31 +43,71 @@ public class BackgroundAlarmReceiver extends BroadcastReceiver {
             "mishary",
             "الشيخ مشاري راشد العفاسي",
             "﴿إِنَّ اللَّهَ وَمَلَائِكَتَهُ يُصَلُّونَ عَلَى النَّبِيِّ ۚ يَا أَيُّهَا الَّذِينَ آمَنُوا صَلُّوا عَلَيْهِ وَسَلِّمُوا تَسْلِيمًا﴾",
-            "/audio/salawat-mishary.mp3"
+            "/audio/salawat-mishary.mp3",
+            new String[] { "https://everyayah.com/data/Alafasy_128kbps/033056.mp3" }
         ),
         new SalawatPreset(
             "dosari",
             "الشيخ ياسر الدوسري",
             "﴿إِنَّ اللَّهَ وَمَلَائِكَتَهُ يُصَلُّونَ عَلَى النَّبِيِّ ۚ يَا أَيُّهَا الَّذِينَ آمَنُوا صَلُّوا عَلَيْهِ وَسَلِّمُوا تَسْلِيمًا﴾",
-            "/audio/salawat-dosari.mp3"
+            "/audio/salawat-dosari.mp3",
+            new String[] { "https://everyayah.com/data/Yasser_Ad-Dussary_128kbps/033056.mp3" }
         ),
         new SalawatPreset(
             "muaiqly",
             "الشيخ ماهر المعيقلي",
             "﴿إِنَّ اللَّهَ وَمَلَائِكَتَهُ يُصَلُّونَ عَلَى النَّبِيِّ ۚ يَا أَيُّهَا الَّذِينَ آمَنُوا صَلُّوا عَلَيْهِ وَسَلِّمُوا تَسْلِيمًا﴾",
-            "/audio/salawat-muaiqly.mp3"
+            "/audio/salawat-muaiqly.mp3",
+            new String[] { "https://everyayah.com/data/MaherAlMuaiqly128kbps/033056.mp3" }
         ),
         new SalawatPreset(
-            "naqshabandi",
-            "الشيخ سيد النقشبندي",
-            "الصَّلَاةُ وَالسَّلَامُ عَلَيْكَ يَا حَبِيبِي يَا رَسُولَ اللَّهِ ﷺ",
-            "/audio/salawat-naqshabandi.mp3"
+            "abdulbasit",
+            "الشيخ عبد الباسط عبد الصمد",
+            "﴿إِنَّ اللَّهَ وَمَلَائِكَتَهُ يُصَلُّونَ عَلَى النَّبِيِّ ۚ يَا أَيُّهَا الَّذِينَ آمَنُوا صَلُّوا عَلَيْهِ وَسَلِّمُوا تَسْلِيمًا﴾",
+            "/audio/salawat-abdulbasit.mp3",
+            new String[] { "https://everyayah.com/data/Abdul_Basit_Murattal_192kbps/033056.mp3" }
+        ),
+        new SalawatPreset(
+            "minshawi",
+            "الشيخ محمد صديق المنشاوي",
+            "﴿إِنَّ اللَّهَ وَمَلَائِكَتَهُ يُصَلُّونَ عَلَى النَّبِيِّ ۚ يَا أَيُّهَا الَّذِينَ آمَنُوا صَلُّوا عَلَيْهِ وَسَلِّمُوا تَسْلِيمًا﴾",
+            "/audio/salawat-minshawi.mp3",
+            new String[] { "https://everyayah.com/data/Minshawy_Murattal_128kbps/033056.mp3" }
+        ),
+        new SalawatPreset(
+            "qatami",
+            "الشيخ ناصر القطامي",
+            "﴿إِنَّ اللَّهَ وَمَلَائِكَتَهُ يُصَلُّونَ عَلَى النَّبِيِّ ۚ يَا أَيُّهَا الَّذِينَ آمَنُوا صَلُّوا عَلَيْهِ وَسَلِّمُوا تَسْلِيمًا﴾",
+            "/audio/salawat-qatami.mp3",
+            new String[] { "https://everyayah.com/data/Nasser_Alqatami_128kbps/033056.mp3" }
+        ),
+        new SalawatPreset(
+            "husary",
+            "الشيخ محمود خليل الحصري",
+            "﴿إِنَّ اللَّهَ وَمَلَائِكَتَهُ يُصَلُّونَ عَلَى النَّبِيِّ ۚ يَا أَيُّهَا الَّذِينَ آمَنُوا صَلُّوا عَلَيْهِ وَسَلِّمُوا تَسْلِيمًا﴾",
+            "/audio/salawat-husary.mp3",
+            new String[] { "https://everyayah.com/data/Husary_128kbps/033056.mp3" }
+        ),
+        new SalawatPreset(
+            "ghamdi",
+            "الشيخ سعد الغامدي",
+            "﴿إِنَّ اللَّهَ وَمَلَائِكَتَهُ يُصَلُّونَ عَلَى النَّبِيِّ ۚ يَا أَيُّهَا الَّذِينَ آمَنُوا صَلُّوا عَلَيْهِ وَسَلِّمُوا تَسْلِيمًا﴾",
+            "/audio/salawat-ghamdi.mp3",
+            new String[] { "https://everyayah.com/data/Ghamadi_40kbps/033056.mp3" }
+        ),
+        new SalawatPreset(
+            "abbad",
+            "الشيخ فارس عباد",
+            "﴿إِنَّ اللَّهَ وَمَلَائِكَتَهُ يُصَلُّونَ عَلَى النَّبِيِّ ۚ يَا أَيُّهَا الَّذِينَ آمَنُوا صَلُّوا عَلَيْهِ وَسَلِّمُوا تَسْلِيمًا﴾",
+            "/audio/salawat-abbad.mp3",
+            new String[] { "https://everyayah.com/data/Fares_Abbad_64kbps/033056.mp3" }
         ),
         new SalawatPreset(
             "naqshabandi_radio",
             "الشيخ سيد النقشبندي (إذاعة القرآن الكريم)",
             "اللَّهُمَّ صَلِّ عَلَى سَيِّدِنَا مُحَمَّدٍ وَعَلَى آلِهِ وَصَحْبِهِ وَسَلِّمْ",
-            "/audio/salawat-naqshabandi-radio.mp3"
+            "/audio/salawat-naqshabandi-radio.mp3",
+            new String[] { "https://archive.org/download/K.I.S.S1/%D8%A7%D9%84%D9%84%D9%87%D9%85%20%D8%B5%D9%84%D9%8A%20%D9%88%D8%B3%D9%84%D9%85%20%D8%B9%D9%84%D9%89%20%D9%86%D8%A8%D9%8A%D9%86%D8%A7%20%D9%85%D8%AD%D9%85%D8%AF100%D9%85%D8%B1%D9%87%20%D9%85%D9%83%D8%B1%D8%B1%D9%87%20%20%20%D8%A8%D8%B5%D9%88%D8%AA%20%D8%A7%D9%84%D9%86%D9%82%D8%B4%D8%A8%D9%86%D8%AF%D9%8A.mp3" }
         ),
     };
 
@@ -125,46 +166,50 @@ public class BackgroundAlarmReceiver extends BroadcastReceiver {
 
     public static void triggerTestFromUi(Context context, String type) {
         if (context == null || type == null) return;
-        if ("adhan".equals(type)) {
-            PrayerNotificationHelper.NotificationState st =
-                PrayerNotificationHelper.buildNotificationState(context);
-            Intent fake = new Intent(ACTION_EXACT_ADHAN_ALARM);
-            fake.putExtra("prayer_key", st.nextPrayerKey);
-            fake.putExtra("prayer_name", st.nextPrayerNameAr);
-            fake.putExtra("prayer_time12", st.nextPrayerTime12);
-            fake.putExtra("city_name", st.cityNameAr);
-            fake.putExtra("mosque_theme", st.mosqueTheme);
-            fake.putExtra("target_epoch_ms", System.currentTimeMillis());
-            handleAdhanAlarm(context, fake, true);
-        } else if ("salawat".equals(type)) {
-            handleSalawatAlarm(context, true);
-        } else if ("periodic".equals(type)) {
-            handlePeriodicReminderAlarm(context, true);
-        } else if ("last_third".equals(type)) {
-            Intent fake = new Intent(ACTION_LAST_THIRD_ALARM);
-            fake.putExtra("target_epoch_ms", System.currentTimeMillis());
-            handleLastThirdAlarm(context, fake, true);
-        } else if ("iqama".equals(type)) {
-            PrayerNotificationHelper.NotificationState st =
-                PrayerNotificationHelper.buildNotificationState(context);
-            Intent fake = new Intent(ACTION_IQAMA_ALARM);
-            fake.putExtra("prayer_key", st.nextPrayerKey);
-            fake.putExtra("prayer_name", st.nextPrayerNameAr);
-            fake.putExtra("city_name", st.cityNameAr);
-            fake.putExtra("mosque_theme", st.mosqueTheme);
-            fake.putExtra("target_epoch_ms", System.currentTimeMillis());
-            handleIqamaAlarm(context, fake, true);
-        } else if ("pre_adhan".equals(type)) {
-            PrayerNotificationHelper.NotificationState st =
-                PrayerNotificationHelper.buildNotificationState(context);
-            Intent fake = new Intent(ACTION_PRE_ADHAN_ALARM);
-            fake.putExtra("prayer_key", st.nextPrayerKey);
-            fake.putExtra("prayer_name", st.nextPrayerNameAr);
-            fake.putExtra("reminder_minutes", 10);
-            fake.putExtra("city_name", st.cityNameAr);
-            fake.putExtra("mosque_theme", st.mosqueTheme);
-            fake.putExtra("target_epoch_ms", System.currentTimeMillis());
-            handlePreAdhanAlarm(context, fake, true);
+        try {
+            if ("adhan".equals(type)) {
+                PrayerNotificationHelper.NotificationState st =
+                    PrayerNotificationHelper.buildNotificationState(context);
+                Intent fake = new Intent(ACTION_EXACT_ADHAN_ALARM);
+                fake.putExtra("prayer_key", st.nextPrayerKey);
+                fake.putExtra("prayer_name", st.nextPrayerNameAr);
+                fake.putExtra("prayer_time12", st.nextPrayerTime12);
+                fake.putExtra("city_name", st.cityNameAr);
+                fake.putExtra("mosque_theme", st.mosqueTheme);
+                fake.putExtra("target_epoch_ms", System.currentTimeMillis());
+                handleAdhanAlarm(context, fake, true);
+            } else if ("salawat".equals(type)) {
+                handleSalawatAlarm(context, true);
+            } else if ("periodic".equals(type)) {
+                handlePeriodicReminderAlarm(context, true);
+            } else if ("last_third".equals(type)) {
+                Intent fake = new Intent(ACTION_LAST_THIRD_ALARM);
+                fake.putExtra("target_epoch_ms", System.currentTimeMillis());
+                handleLastThirdAlarm(context, fake, true);
+            } else if ("iqama".equals(type)) {
+                PrayerNotificationHelper.NotificationState st =
+                    PrayerNotificationHelper.buildNotificationState(context);
+                Intent fake = new Intent(ACTION_IQAMA_ALARM);
+                fake.putExtra("prayer_key", st.nextPrayerKey);
+                fake.putExtra("prayer_name", st.nextPrayerNameAr);
+                fake.putExtra("city_name", st.cityNameAr);
+                fake.putExtra("mosque_theme", st.mosqueTheme);
+                fake.putExtra("target_epoch_ms", System.currentTimeMillis());
+                handleIqamaAlarm(context, fake, true);
+            } else if ("pre_adhan".equals(type)) {
+                PrayerNotificationHelper.NotificationState st =
+                    PrayerNotificationHelper.buildNotificationState(context);
+                Intent fake = new Intent(ACTION_PRE_ADHAN_ALARM);
+                fake.putExtra("prayer_key", st.nextPrayerKey);
+                fake.putExtra("prayer_name", st.nextPrayerNameAr);
+                fake.putExtra("reminder_minutes", 10);
+                fake.putExtra("city_name", st.cityNameAr);
+                fake.putExtra("mosque_theme", st.mosqueTheme);
+                fake.putExtra("target_epoch_ms", System.currentTimeMillis());
+                handlePreAdhanAlarm(context, fake, true);
+            }
+        } catch (Throwable ignored) {
+            // Never crash the app process on UI preview test
         }
     }
 
@@ -444,6 +489,7 @@ public class BackgroundAlarmReceiver extends BroadcastReceiver {
 
         boolean enabled = true;
         boolean meetingMode = false;
+        int intervalMins = 10;
         String voiceMode = "rotate";
         float volume = 0.9f;
 
@@ -451,6 +497,7 @@ public class BackgroundAlarmReceiver extends BroadcastReceiver {
             JSONObject bg = root.optJSONObject("backgroundReminders");
             if (bg != null) {
                 enabled = bg.optBoolean("salawatEnabled", true);
+                intervalMins = Math.max(1, bg.optInt("salawatIntervalMinutes", 10));
                 voiceMode = bg.optString("salawatVoiceMode", "rotate");
             }
             JSONObject audio = root.optJSONObject("audioSettings");
@@ -460,25 +507,35 @@ public class BackgroundAlarmReceiver extends BroadcastReceiver {
             }
         }
 
-        if (!isTest) {
-            BackgroundReminderScheduler.scheduleNextSalawat(context);
-        }
+        long nowMs = System.currentTimeMillis();
 
         if (
             !isTest
                 && (
                     !enabled
                         || meetingMode
-                        || isQuietModeSuppressingGeneral(root, System.currentTimeMillis())
+                        || isQuietModeSuppressingGeneral(root, nowMs)
                         || !BackgroundReminderScheduler.isNowWithinSalawatAllowedHours(context)
                 )
         ) {
+            BackgroundReminderScheduler.scheduleNextSalawatNoAdvance(context);
             return;
         }
 
         // If user is currently actively looking inside Mihrab, React handles the in-app Salawat voice & toast
         if (!isTest && MainActivity.isAppInForeground) {
+            BackgroundReminderScheduler.scheduleNextSalawatNoAdvance(context);
             return;
+        }
+
+        if (!isTest) {
+            long baselineMs = BackgroundReminderScheduler.getSalawatBaselineMs(context, root);
+            long minIntervalMs = intervalMins * 60_000L;
+            if (baselineMs > 0L && nowMs < baselineMs + minIntervalMs - 15_000L) {
+                BackgroundReminderScheduler.scheduleNextSalawatNoAdvance(context);
+                return;
+            }
+            BackgroundReminderScheduler.recordSalawatFired(context, nowMs);
         }
 
         SalawatPreset preset = resolveSalawatPreset(context, voiceMode);
@@ -487,7 +544,9 @@ public class BackgroundAlarmReceiver extends BroadcastReceiver {
         serviceIntent.putExtra("sheikh_name", preset.sheikhNameAr);
         serviceIntent.putExtra("formula_text", preset.formulaAr);
         serviceIntent.putExtra("asset_path", preset.assetPath);
+        serviceIntent.putExtra("remote_urls", preset.remoteUrls);
         serviceIntent.putExtra("fallback_asset_path", "/audio/salawat-mishary.mp3");
+        serviceIntent.putExtra("force_restart", isTest);
         serviceIntent.putExtra("volume", volume);
 
         try {
@@ -1215,6 +1274,26 @@ public class BackgroundAlarmReceiver extends BroadcastReceiver {
         String reciterNameAr,
         String mosqueTheme
     ) {
+        if (context == null) return;
+        if (context instanceof Activity) {
+            final Activity hostActivity = (Activity) context;
+            hostActivity.runOnUiThread(() -> {
+                try {
+                    Intent uiIntent = new Intent(hostActivity, AdhanAlarmActivity.class);
+                    uiIntent.putExtra("prayer_key", prayerKey);
+                    uiIntent.putExtra("prayer_name", prayerNameAr);
+                    uiIntent.putExtra("prayer_time12", prayerTime12);
+                    uiIntent.putExtra("city_name", cityNameAr);
+                    uiIntent.putExtra("reciter_name", reciterNameAr);
+                    uiIntent.putExtra("mosque_theme", mosqueTheme);
+                    uiIntent.addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP);
+                    hostActivity.startActivity(uiIntent);
+                } catch (Throwable ignored) {
+                    // ignore UI launch failure
+                }
+            });
+            return;
+        }
         try {
             PendingIntent fullPi = PrayerNotificationHelper.buildAdhanFullScreenPendingIntent(
                 context,
@@ -1236,7 +1315,7 @@ public class BackgroundAlarmReceiver extends BroadcastReceiver {
                 fullPi.send();
             }
             return;
-        } catch (Exception ignored) {
+        } catch (Throwable ignored) {
             // Fallback to direct startActivity
         }
         try {
@@ -1250,10 +1329,9 @@ public class BackgroundAlarmReceiver extends BroadcastReceiver {
             fullIntent.addFlags(
                 Intent.FLAG_ACTIVITY_NEW_TASK
                     | Intent.FLAG_ACTIVITY_SINGLE_TOP
-                    | Intent.FLAG_ACTIVITY_CLEAR_TOP
             );
             context.startActivity(fullIntent);
-        } catch (Exception ignored) {
+        } catch (Throwable ignored) {
             // fullScreenIntent / heads-up notification will still present it cleanly
         }
     }
@@ -1294,12 +1372,24 @@ public class BackgroundAlarmReceiver extends BroadcastReceiver {
         final String sheikhNameAr;
         final String formulaAr;
         final String assetPath;
+        final String[] remoteUrls;
 
         SalawatPreset(String id, String sheikhNameAr, String formulaAr, String assetPath) {
+            this(id, sheikhNameAr, formulaAr, assetPath, new String[0]);
+        }
+
+        SalawatPreset(
+            String id,
+            String sheikhNameAr,
+            String formulaAr,
+            String assetPath,
+            String[] remoteUrls
+        ) {
             this.id = id;
             this.sheikhNameAr = sheikhNameAr;
             this.formulaAr = formulaAr;
             this.assetPath = assetPath;
+            this.remoteUrls = remoteUrls != null ? remoteUrls : new String[0];
         }
     }
 

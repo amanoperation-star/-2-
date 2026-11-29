@@ -1,7 +1,7 @@
 package com.almawaqeet.mihrab;
 
-import android.app.Activity;
 import android.content.Intent;
+import android.graphics.Bitmap;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
@@ -10,31 +10,41 @@ import android.view.WindowManager;
 import android.widget.Button;
 import android.widget.ImageView;
 import android.widget.TextView;
+import androidx.appcompat.app.AppCompatActivity;
 import java.text.SimpleDateFormat;
 import java.util.Date;
 import java.util.Locale;
 
-public class AdhanAlarmActivity extends Activity {
+public class AdhanAlarmActivity extends AppCompatActivity {
     private final Handler autoDismissHandler = new Handler(Looper.getMainLooper());
-    private final Runnable autoDismissRunnable = this::finish;
+    private final Runnable autoDismissRunnable = this::finishSafely;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
 
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
-            setShowWhenLocked(true);
-            setTurnScreenOn(true);
-        } else {
-            getWindow().addFlags(
-                WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED
-                    | WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON
-            );
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
+                setShowWhenLocked(true);
+                setTurnScreenOn(true);
+            } else {
+                getWindow().addFlags(
+                    WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED
+                        | WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON
+                );
+            }
+            getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        } catch (Throwable ignored) {
+            // ignore window flag restrictions on OEM ROMs
         }
-        getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
 
-        setContentView(R.layout.activity_adhan_alarm);
-        bindIntentData(getIntent());
+        try {
+            setContentView(R.layout.activity_adhan_alarm);
+            bindIntentData(getIntent());
+        } catch (Throwable ignored) {
+            finishSafely();
+            return;
+        }
 
         // Prevent holding wake screen indefinitely if unattended
         autoDismissHandler.postDelayed(autoDismissRunnable, 8 * 60 * 1000L);
@@ -46,7 +56,11 @@ public class AdhanAlarmActivity extends Activity {
         setIntent(intent);
         autoDismissHandler.removeCallbacks(autoDismissRunnable);
         autoDismissHandler.postDelayed(autoDismissRunnable, 8 * 60 * 1000L);
-        bindIntentData(intent);
+        try {
+            bindIntentData(intent);
+        } catch (Throwable ignored) {
+            // keep existing UI intact
+        }
     }
 
     private void bindIntentData(Intent intent) {
@@ -72,44 +86,85 @@ public class AdhanAlarmActivity extends Activity {
         Button stopBtn = findViewById(R.id.btn_stop_adhan);
         Button openAppBtn = findViewById(R.id.btn_open_mihrab);
 
-        bgImage.setImageResource(mosque.drawableResId);
+        if (bgImage != null) {
+            try {
+                Bitmap safeBg = PrayerNotificationHelper.decodeSafeNotificationBitmap(
+                    this,
+                    mosque.drawableResId
+                );
+                if (safeBg != null) {
+                    bgImage.setImageBitmap(safeBg);
+                }
+            } catch (Throwable ignored) {
+                // fallback to solid dark background
+            }
+        }
 
-        String displayClock = (prayerTime12 != null && !prayerTime12.isEmpty())
-            ? prayerTime12
-            : new SimpleDateFormat("hh:mm a", Locale.forLanguageTag("ar")).format(new Date());
-        clockText.setText(displayClock);
-        prayerTitle.setText("صلاة " + prayerNameAr);
-        cityMosque.setText(cityNameAr + " · " + mosque.titleAr);
-
-        if (reciterNameAr != null && !reciterNameAr.isEmpty()) {
-            reciterLabel.setText(reciterNameAr);
+        String displayClock;
+        if (prayerTime12 != null && !prayerTime12.isEmpty() && !"--:--".equals(prayerTime12)) {
+            displayClock = prayerTime12;
         } else {
-            reciterLabel.setText("أذان " + prayerNameAr + " · مواقيت الصلاة - محراب");
+            try {
+                displayClock = new SimpleDateFormat("hh:mm a", Locale.forLanguageTag("ar"))
+                    .format(new Date());
+            } catch (Throwable ignored) {
+                displayClock = "12:00";
+            }
+        }
+
+        if (clockText != null) clockText.setText(displayClock);
+        if (prayerTitle != null) prayerTitle.setText("صلاة " + prayerNameAr);
+        if (cityMosque != null) cityMosque.setText(cityNameAr + " · " + mosque.titleAr);
+
+        if (reciterLabel != null) {
+            if (reciterNameAr != null && !reciterNameAr.isEmpty()) {
+                reciterLabel.setText(reciterNameAr);
+            } else {
+                reciterLabel.setText("أذان " + prayerNameAr + " · مواقيت الصلاة - محراب");
+            }
         }
 
         final String finalPrayerKey = prayerKey;
         final String finalPrayerName = prayerNameAr;
 
-        stopBtn.setOnClickListener(v -> {
-            stopNativeAdhanAudio();
-            finish();
-        });
+        if (stopBtn != null) {
+            stopBtn.setOnClickListener(v -> {
+                stopNativeAdhanAudio();
+                finishSafely();
+            });
+        }
 
-        openAppBtn.setOnClickListener(v -> {
-            stopNativeAdhanAudio();
-            Intent launch = new Intent(this, MainActivity.class);
-            launch.setAction(Intent.ACTION_VIEW);
-            launch.putExtra("mihrab_shortcut_route", "times");
-            launch.putExtra("mihrab_open_adhan_prayer", finalPrayerKey);
-            launch.putExtra("mihrab_open_adhan_name", finalPrayerName);
-            launch.addFlags(
-                Intent.FLAG_ACTIVITY_NEW_TASK
-                    | Intent.FLAG_ACTIVITY_CLEAR_TOP
-                    | Intent.FLAG_ACTIVITY_SINGLE_TOP
-            );
-            startActivity(launch);
-            finish();
-        });
+        if (openAppBtn != null) {
+            openAppBtn.setOnClickListener(v -> {
+                stopNativeAdhanAudio();
+                try {
+                    Intent launch = new Intent(this, MainActivity.class);
+                    launch.setAction(Intent.ACTION_VIEW);
+                    launch.putExtra("mihrab_shortcut_route", "times");
+                    launch.putExtra("mihrab_open_adhan_prayer", finalPrayerKey);
+                    launch.putExtra("mihrab_open_adhan_name", finalPrayerName);
+                    launch.addFlags(
+                        Intent.FLAG_ACTIVITY_NEW_TASK
+                            | Intent.FLAG_ACTIVITY_CLEAR_TOP
+                            | Intent.FLAG_ACTIVITY_SINGLE_TOP
+                    );
+                    startActivity(launch);
+                } catch (Throwable ignored) {
+                    // ignore
+                }
+                finishSafely();
+            });
+        }
+    }
+
+    private void finishSafely() {
+        try {
+            if (!isFinishing()) {
+                finish();
+            }
+        } catch (Throwable ignored) {
+            // ignore
+        }
     }
 
     private void stopNativeAdhanAudio() {
@@ -117,7 +172,7 @@ public class AdhanAlarmActivity extends Activity {
             Intent stopIntent = new Intent(this, MihrabAudioService.class);
             stopIntent.setAction(MihrabAudioService.ACTION_STOP);
             startService(stopIntent);
-        } catch (Exception ignored) {
+        } catch (Throwable ignored) {
             // ignore
         }
         PrayerNotificationHelper.cancelAdhanNotification(this);

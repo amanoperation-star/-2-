@@ -24,6 +24,8 @@ import {
   PRE_ADHAN_SHEIKH_VOICES,
   getAdhanSource,
   getDuaSource,
+  normalizeAsmaAllahVoiceMode,
+  normalizeSalawatVoiceMode,
   resolvePrayerReciter,
 } from './audioAdhan';
 import { PERIODIC_VERSES_AND_HADITHS } from './islamicData';
@@ -34,6 +36,13 @@ import {
   getQiyamVerseLocalAssetPaths,
   pickTonightQiyamSelection,
 } from './lastThirdNightData';
+import {
+  ASMA_ALLAH_ANCHOR_STORAGE_KEY,
+  ASMA_ALLAH_LAST_FIRED_STORAGE_KEY,
+  SALAWAT_ANCHOR_STORAGE_KEY,
+  SALAWAT_LAST_FIRED_STORAGE_KEY,
+  readStoredTimestampMs,
+} from './periodicQuietHours';
 import makkahHaramImg from '../assets/images/adhan_makkah_haram_1795705254443.jpg';
 import madinahNabawiImg from '../assets/images/adhan_madinah_nabawi_1795705254283.jpg';
 import aqsaQudsImg from '../assets/images/adhan_aqsa_quds_1795705255663.jpg';
@@ -206,6 +215,8 @@ export interface WidgetBridgePayload {
     salawatScheduleEnabled: boolean;
     salawatStartTime: string;
     salawatEndTime: string;
+    salawatAnchorMs?: number;
+    salawatLastFiredMs?: number;
     periodicReminderEnabled: boolean;
     periodicReminderInterval: number;
     periodicReminderContentType: PeriodicReminderContentFilter;
@@ -215,6 +226,14 @@ export interface WidgetBridgePayload {
     periodicQuietEnd: string;
     periodicReminderSoundEnabled: boolean;
     periodicPool: PeriodicReminderItem[];
+    asmaAllahEnabled: boolean;
+    asmaAllahScheduleMode: 'daily' | 'interval';
+    asmaAllahDailyTime: string;
+    asmaAllahIntervalHours: number;
+    asmaAllahVoiceMode: string;
+    asmaAllahRespectQuietHours: boolean;
+    asmaAllahAnchorMs?: number;
+    asmaAllahLastFiredMs?: number;
   };
 }
 
@@ -847,10 +866,12 @@ export function buildWidgetBridgePayload(params: {
     backgroundReminders: {
       salawatEnabled: settings.salawatEnabled ?? true,
       salawatIntervalMinutes: settings.salawatIntervalMinutes ?? 10,
-      salawatVoiceMode: settings.salawatVoiceMode || 'rotate',
+      salawatVoiceMode: normalizeSalawatVoiceMode(settings.salawatVoiceMode),
       salawatScheduleEnabled: Boolean(settings.salawatScheduleEnabled),
       salawatStartTime: settings.salawatStartTime || '07:00',
       salawatEndTime: settings.salawatEndTime || '22:00',
+      salawatAnchorMs: readStoredTimestampMs(SALAWAT_ANCHOR_STORAGE_KEY) || undefined,
+      salawatLastFiredMs: readStoredTimestampMs(SALAWAT_LAST_FIRED_STORAGE_KEY) || undefined,
       periodicReminderEnabled: settings.periodicReminderEnabled ?? true,
       periodicReminderInterval: settings.periodicReminderInterval ?? 15,
       periodicReminderContentType: settings.periodicReminderContentType || 'both',
@@ -860,6 +881,14 @@ export function buildWidgetBridgePayload(params: {
       periodicQuietEnd: settings.periodicQuietEnd || '06:00',
       periodicReminderSoundEnabled: Boolean(settings.periodicReminderSoundEnabled),
       periodicPool: PERIODIC_VERSES_AND_HADITHS,
+      asmaAllahEnabled: settings.asmaAllahEnabled ?? true,
+      asmaAllahScheduleMode: settings.asmaAllahScheduleMode === 'interval' ? 'interval' : 'daily',
+      asmaAllahDailyTime: settings.asmaAllahDailyTime || '08:00',
+      asmaAllahIntervalHours: settings.asmaAllahIntervalHours ?? 4,
+      asmaAllahVoiceMode: normalizeAsmaAllahVoiceMode(settings.asmaAllahVoiceMode),
+      asmaAllahRespectQuietHours: settings.asmaAllahRespectQuietHours ?? true,
+      asmaAllahAnchorMs: readStoredTimestampMs(ASMA_ALLAH_ANCHOR_STORAGE_KEY) || undefined,
+      asmaAllahLastFiredMs: readStoredTimestampMs(ASMA_ALLAH_LAST_FIRED_STORAGE_KEY) || undefined,
     },
   };
 }

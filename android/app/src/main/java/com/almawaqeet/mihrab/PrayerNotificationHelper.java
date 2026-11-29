@@ -438,18 +438,22 @@ public final class PrayerNotificationHelper {
         );
         int flags = PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE;
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-            android.os.Bundle options = ActivityOptions.makeBasic()
-                .setPendingIntentBackgroundActivityStartMode(
-                    ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED
-                )
-                .toBundle();
-            return PendingIntent.getActivity(
-                context,
-                REQUEST_CODE_ADHAN_FULLSCREEN,
-                fullScreenIntent,
-                flags,
-                options
-            );
+            try {
+                android.os.Bundle options = ActivityOptions.makeBasic()
+                    .setPendingIntentBackgroundActivityStartMode(
+                        ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED
+                    )
+                    .toBundle();
+                return PendingIntent.getActivity(
+                    context,
+                    REQUEST_CODE_ADHAN_FULLSCREEN,
+                    fullScreenIntent,
+                    flags,
+                    options
+                );
+            } catch (Throwable ignored) {
+                // fallback to standard PendingIntent below
+            }
         }
         return PendingIntent.getActivity(
             context,
@@ -615,21 +619,14 @@ public final class PrayerNotificationHelper {
         MosqueVisual mosque = resolveMosqueVisual(mosqueTheme, prayerKey);
         Bitmap mosqueBitmap = decodeSafeNotificationBitmap(context, mosque.drawableResId);
 
-        Intent fullScreenIntent = new Intent(context, AdhanAlarmActivity.class);
-        fullScreenIntent.putExtra("prayer_key", prayerKey);
-        fullScreenIntent.putExtra("prayer_name", prayerNameAr);
-        fullScreenIntent.putExtra("city_name", cityNameAr);
-        fullScreenIntent.putExtra("mosque_theme", mosqueTheme);
-        fullScreenIntent.addFlags(
-            Intent.FLAG_ACTIVITY_NEW_TASK
-                | Intent.FLAG_ACTIVITY_SINGLE_TOP
-                | Intent.FLAG_ACTIVITY_CLEAR_TOP
-        );
-        PendingIntent fullScreenPi = PendingIntent.getActivity(
+        PendingIntent fullScreenPi = buildAdhanFullScreenPendingIntent(
             context,
-            REQUEST_CODE_ADHAN_FULLSCREEN,
-            fullScreenIntent,
-            PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
+            prayerKey,
+            prayerNameAr,
+            "",
+            cityNameAr,
+            "",
+            mosqueTheme
         );
 
         Intent stopIntent = new Intent(context, BackgroundAlarmReceiver.class);
@@ -1072,7 +1069,7 @@ public final class PrayerNotificationHelper {
             opts.inSampleSize = 2;
             opts.inPreferredConfig = Bitmap.Config.RGB_565;
             return BitmapFactory.decodeResource(context.getResources(), drawableResId, opts);
-        } catch (Exception e) {
+        } catch (Throwable e) {
             return null;
         }
     }

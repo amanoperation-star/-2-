@@ -112,7 +112,18 @@ export interface UserSettings {
   periodicReminderSoundEnabled?: boolean;
   salawatEnabled?: boolean;
   salawatIntervalMinutes?: 5 | 10 | 15 | 30 | 60;
-  salawatVoiceMode?: 'rotate' | 'mishary' | 'dosari' | 'muaiqly' | 'naqshabandi' | 'naqshabandi_radio';
+  salawatVoiceMode?:
+    | 'rotate'
+    | 'mishary'
+    | 'dosari'
+    | 'muaiqly'
+    | 'abdulbasit'
+    | 'minshawi'
+    | 'qatami'
+    | 'husary'
+    | 'ghamdi'
+    | 'abbad'
+    | 'naqshabandi_radio';
   salawatScheduleEnabled?: boolean;
   salawatStartTime?: string; // e.g. "07:00"
   salawatEndTime?: string; // e.g. "22:00"
@@ -172,7 +183,17 @@ export interface UserSettings {
   duhaReminderEnabled?: boolean;
   duhaReminderTiming?: 'ishraq' | 'peak' | 'both';
   duhaReminderSoundEnabled?: boolean;
+  // أسماء الله الحسنى المجدولة مع نافذة الشاشة
+  asmaAllahEnabled?: boolean;
+  asmaAllahScheduleMode?: AsmaAllahScheduleMode;
+  asmaAllahDailyTime?: string; // e.g. "08:00"
+  asmaAllahIntervalHours?: 2 | 3 | 4 | 6 | 12;
+  asmaAllahVoiceMode?: AsmaAllahVoiceMode;
+  asmaAllahRespectQuietHours?: boolean;
 }
+
+export type AsmaAllahVoiceMode = 'radio_tv' | 'calm_sheikh' | 'rotate';
+export type AsmaAllahScheduleMode = 'daily' | 'interval';
 
 export type AppThemeId = 'emerald' | 'indigo' | 'obsidian' | 'parchment';
 
