@@ -24,13 +24,49 @@ public class MihrabAudioService extends Service {
     public static final String ACTION_PLAY_PRE_ADHAN = "com.almawaqeet.mihrab.SERVICE_PLAY_PRE_ADHAN";
     public static final String ACTION_PLAY_IQAMA = "com.almawaqeet.mihrab.SERVICE_PLAY_IQAMA";
     public static final String ACTION_PLAY_LAST_THIRD_VERSE = "com.almawaqeet.mihrab.SERVICE_PLAY_LAST_THIRD_VERSE";
+    public static final String ACTION_PLAY_ASMA_ALLAH = "com.almawaqeet.mihrab.SERVICE_PLAY_ASMA_ALLAH";
+    public static final String ACTION_TOGGLE_PAUSE_ASMA_ALLAH = "com.almawaqeet.mihrab.SERVICE_TOGGLE_PAUSE_ASMA_ALLAH";
+    public static final String ACTION_SEEK_ASMA_ALLAH = "com.almawaqeet.mihrab.SERVICE_SEEK_ASMA_ALLAH";
     public static final String ACTION_STOP = "com.almawaqeet.mihrab.SERVICE_STOP";
+
+    private static volatile boolean asmaModeActive = false;
+    private static volatile boolean asmaPlaying = false;
+    private static volatile boolean asmaPaused = false;
+    private static volatile String activeAsmaVoiceId = "radio_tv";
+    private static volatile int asmaPositionMs = 0;
+    private static volatile int asmaDurationMs = (int) (AsmaAllahData.VOICE_RADIO_TV.expectedDurationSec * 1000.0);
+
+    public static boolean isAsmaServiceActive() {
+        return asmaModeActive;
+    }
+
+    public static boolean isAsmaPlaying() {
+        return asmaModeActive && asmaPlaying;
+    }
+
+    public static boolean isAsmaPaused() {
+        return asmaModeActive && asmaPaused;
+    }
+
+    public static String getAsmaVoiceId() {
+        return activeAsmaVoiceId;
+    }
+
+    public static int getAsmaCurrentPositionMs() {
+        return asmaPositionMs;
+    }
+
+    public static int getAsmaDurationMs() {
+        return asmaDurationMs;
+    }
 
     private MediaPlayer mediaPlayer;
     private PowerManager.WakeLock wakeLock;
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private Runnable stopSafetyRunnable;
+    private Runnable asmaProgressRunnable;
     private int activePlaybackToken = 0;
+    private int pendingStartSeekMs = 0;
     private String currentMode = "";
     private String currentPrayerKey = "dhuhr";
     private String currentPrayerNameAr = "الصلاة";
@@ -75,9 +111,32 @@ public class MihrabAudioService extends Service {
             }
         }
 
+        if (ACTION_TOGGLE_PAUSE_ASMA_ALLAH.equals(action)) {
+            handleTogglePauseAsma();
+            return START_NOT_STICKY;
+        }
+
+        if (ACTION_SEEK_ASMA_ALLAH.equals(action)) {
+            int seekPosMs = Math.max(0, intent.getIntExtra("seek_position_ms", 0));
+            boolean resumeIfPaused = intent.getBooleanExtra("resume_if_paused", false);
+            if ("asma_allah".equals(currentMode) && mediaPlayer != null) {
+                handleSeekAsma(seekPosMs, resumeIfPaused);
+                return START_NOT_STICKY;
+            }
+            // If not active yet, fall through into fresh Asma playback starting at seekPosMs
+            intent.putExtra("voice_id", activeAsmaVoiceId);
+            intent.putExtra("seek_position_ms", seekPosMs);
+            action = ACTION_PLAY_ASMA_ALLAH;
+        }
+
         activePlaybackToken++;
         mainHandler.removeCallbacksAndMessages(null);
         stopSafetyRunnable = null;
+        asmaProgressRunnable = null;
+        pendingStartSeekMs = 0;
+        if (!ACTION_PLAY_ASMA_ALLAH.equals(action)) {
+            resetAsmaState();
+        }
 
         if (ACTION_PLAY_ADHAN.equals(action)) {
             currentMode = "adhan";
@@ -238,8 +297,174 @@ public class MihrabAudioService extends Service {
             return START_NOT_STICKY;
         }
 
+        if (ACTION_PLAY_ASMA_ALLAH.equals(action)) {
+            startAsmaPlayback(intent);
+            return START_NOT_STICKY;
+        }
+
         stopSelfCleanly(false);
         return START_NOT_STICKY;
+    }
+
+    private void startAsmaPlayback(Intent intent) {
+        currentMode = "asma_allah";
+        String voiceId = intent.getStringExtra("voice_id");
+        AsmaAllahData.VoiceProfile profile = AsmaAllahData.getVoiceProfile(voiceId);
+        activeAsmaVoiceId = profile.id;
+        asmaModeActive = true;
+        asmaPlaying = true;
+        asmaPaused = false;
+        pendingStartSeekMs = Math.max(0, intent.getIntExtra("seek_position_ms", 0));
+        asmaPositionMs = pendingStartSeekMs;
+        asmaDurationMs = (int) Math.round(profile.expectedDurationSec * 1000.0);
+
+        autoDuaAfterAdhan = false;
+        pendingDuaAssetPath = "";
+        pendingDuaRemoteUrls = null;
+        currentVolume = Math.max(0.15f, Math.min(1.0f, intent.getFloatExtra("volume", 0.92f)));
+
+        boolean useFullScreen = intent.getBooleanExtra("use_fullscreen_intent", true);
+        boolean alreadyNotified = intent.getBooleanExtra("already_notified", false);
+        Notification notification = PrayerNotificationHelper.buildAsmaAllahNotification(
+            this,
+            profile.id,
+            profile.nameAr,
+            useFullScreen,
+            alreadyNotified
+        );
+        promoteForeground(PrayerNotificationHelper.ASMA_ALLAH_NOTIFICATION_ID, notification);
+
+        acquireTimedWakeLock(7 * 60 * 1000L);
+        scheduleSafetyStop(7 * 60 * 1000L, false);
+        startAsmaProgressTicker(activePlaybackToken);
+        playAssetWithFallback(
+            profile.assetPath,
+            profile.remoteUrls,
+            "/audio/asma-radio-tv.mp3",
+            AudioAttributes.USAGE_MEDIA,
+            false
+        );
+    }
+
+    private void handleTogglePauseAsma() {
+        if (!"asma_allah".equals(currentMode) || mediaPlayer == null) {
+            Intent restartIntent = new Intent(this, MihrabAudioService.class);
+            restartIntent.setAction(ACTION_PLAY_ASMA_ALLAH);
+            restartIntent.putExtra("voice_id", activeAsmaVoiceId);
+            restartIntent.putExtra("already_notified", true);
+            activePlaybackToken++;
+            mainHandler.removeCallbacksAndMessages(null);
+            stopSafetyRunnable = null;
+            asmaProgressRunnable = null;
+            startAsmaPlayback(restartIntent);
+            return;
+        }
+        try {
+            if (mediaPlayer.isPlaying()) {
+                mediaPlayer.pause();
+                asmaPlaying = false;
+                asmaPaused = true;
+                try {
+                    asmaPositionMs = Math.max(0, mediaPlayer.getCurrentPosition());
+                } catch (Exception ignored) {
+                    // keep previous
+                }
+                if (stopSafetyRunnable != null) {
+                    mainHandler.removeCallbacks(stopSafetyRunnable);
+                    stopSafetyRunnable = null;
+                }
+                releaseWakeLock();
+                scheduleSafetyStop(15 * 60 * 1000L, false);
+            } else {
+                requestShortAudioFocus();
+                mediaPlayer.start();
+                asmaPlaying = true;
+                asmaPaused = false;
+                int cur = 0;
+                int dur = asmaDurationMs;
+                try {
+                    cur = Math.max(0, mediaPlayer.getCurrentPosition());
+                    if (mediaPlayer.getDuration() > 0) {
+                        dur = mediaPlayer.getDuration();
+                    }
+                } catch (Exception ignored) {
+                    // keep previous
+                }
+                asmaPositionMs = cur;
+                asmaDurationMs = dur;
+                long remainingMs = Math.max(45_000L, (dur - cur) + 20_000L);
+                acquireTimedWakeLock(remainingMs + 15_000L);
+                scheduleSafetyStop(remainingMs, false);
+                startAsmaProgressTicker(activePlaybackToken);
+            }
+        } catch (Exception ignored) {
+            // ignore
+        }
+    }
+
+    private void handleSeekAsma(int seekPosMs, boolean resumeIfPaused) {
+        if (mediaPlayer == null) return;
+        try {
+            int dur = mediaPlayer.getDuration();
+            if (dur > 0) {
+                asmaDurationMs = dur;
+            } else {
+                dur = asmaDurationMs;
+            }
+            int safeTarget = Math.max(0, Math.min(Math.max(0, dur - 300), seekPosMs));
+            mediaPlayer.seekTo(safeTarget);
+            asmaPositionMs = safeTarget;
+            if (resumeIfPaused && !mediaPlayer.isPlaying()) {
+                requestShortAudioFocus();
+                mediaPlayer.start();
+                asmaPlaying = true;
+                asmaPaused = false;
+                long remainingMs = Math.max(45_000L, (dur - safeTarget) + 20_000L);
+                acquireTimedWakeLock(remainingMs + 15_000L);
+                scheduleSafetyStop(remainingMs, false);
+                startAsmaProgressTicker(activePlaybackToken);
+            }
+        } catch (Exception ignored) {
+            // ignore
+        }
+    }
+
+    private void startAsmaProgressTicker(final int expectedToken) {
+        if (asmaProgressRunnable != null) {
+            mainHandler.removeCallbacks(asmaProgressRunnable);
+        }
+        asmaProgressRunnable = new Runnable() {
+            @Override
+            public void run() {
+                if (expectedToken != activePlaybackToken || !"asma_allah".equals(currentMode)) {
+                    return;
+                }
+                if (mediaPlayer != null) {
+                    try {
+                        int dur = mediaPlayer.getDuration();
+                        if (dur > 0) {
+                            asmaDurationMs = dur;
+                        }
+                        asmaPositionMs = Math.max(0, mediaPlayer.getCurrentPosition());
+                        boolean playingNow = mediaPlayer.isPlaying();
+                        asmaPlaying = playingNow;
+                        asmaPaused = !playingNow && asmaModeActive;
+                    } catch (Exception ignored) {
+                        // ignore transient state errors
+                    }
+                }
+                mainHandler.postDelayed(this, 200L);
+            }
+        };
+        mainHandler.post(asmaProgressRunnable);
+    }
+
+    private void resetAsmaState() {
+        asmaModeActive = false;
+        asmaPlaying = false;
+        asmaPaused = false;
+        asmaPositionMs = 0;
+        pendingStartSeekMs = 0;
     }
 
     private void promoteForeground(int notificationId, Notification notification) {
@@ -422,6 +647,7 @@ public class MihrabAudioService extends Service {
                 return true;
             });
             player.prepare();
+            applyPendingStartSeekIfNeeded(player);
             adjustTimeoutsForPreparedPlayer(player, onCustomComplete != null);
             requestShortAudioFocus();
             player.start();
@@ -499,6 +725,7 @@ public class MihrabAudioService extends Service {
                         return;
                     }
                     preparedOrAdvanced[0] = true;
+                    applyPendingStartSeekIfNeeded(mp);
                     adjustTimeoutsForPreparedPlayer(mp, false);
                     requestShortAudioFocus();
                     mp.start();
@@ -564,6 +791,7 @@ public class MihrabAudioService extends Service {
             });
 
             player.prepare();
+            applyPendingStartSeekIfNeeded(player);
             adjustTimeoutsForPreparedPlayer(player, onCustomComplete != null);
             requestShortAudioFocus();
             player.start();
@@ -664,6 +892,26 @@ public class MihrabAudioService extends Service {
         }
     }
 
+    private void applyPendingStartSeekIfNeeded(MediaPlayer player) {
+        if (player == null) return;
+        try {
+            int dur = player.getDuration();
+            if ("asma_allah".equals(currentMode) && dur > 0) {
+                asmaDurationMs = dur;
+            }
+            if (pendingStartSeekMs > 0 && dur > 0) {
+                int safeTarget = Math.max(0, Math.min(Math.max(0, dur - 300), pendingStartSeekMs));
+                player.seekTo(safeTarget);
+                if ("asma_allah".equals(currentMode)) {
+                    asmaPositionMs = safeTarget;
+                }
+            }
+        } catch (Exception ignored) {
+            // ignore seek failures on streams without duration
+        }
+        pendingStartSeekMs = 0;
+    }
+
     private void adjustTimeoutsForPreparedPlayer(MediaPlayer player, boolean isPlaylist) {
         if (player == null) return;
         try {
@@ -720,6 +968,8 @@ public class MihrabAudioService extends Service {
         activePlaybackToken++;
         mainHandler.removeCallbacksAndMessages(null);
         stopSafetyRunnable = null;
+        asmaProgressRunnable = null;
+        resetAsmaState();
         releaseMediaPlayer();
         releaseWakeLock();
         try {
@@ -740,6 +990,8 @@ public class MihrabAudioService extends Service {
         activePlaybackToken++;
         mainHandler.removeCallbacksAndMessages(null);
         stopSafetyRunnable = null;
+        asmaProgressRunnable = null;
+        resetAsmaState();
         releaseMediaPlayer();
         releaseWakeLock();
         super.onDestroy();

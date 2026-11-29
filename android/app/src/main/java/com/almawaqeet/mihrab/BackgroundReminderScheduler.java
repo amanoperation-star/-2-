@@ -24,6 +24,10 @@ public final class BackgroundReminderScheduler {
     private static final String KEY_PERIODIC_NEXT_MS = "periodic_next_epoch_ms";
     private static final String KEY_PERIODIC_INTERVAL_MIN = "periodic_interval_mins";
     private static final String KEY_PERIODIC_CONFIG_SIG = "periodic_config_sig";
+    private static final String KEY_ASMA_NEXT_MS = "asma_next_epoch_ms";
+    private static final String KEY_ASMA_CONFIG_SIG = "asma_config_sig";
+    private static final String KEY_ASMA_ANCHOR_MS = "asma_anchor_epoch_ms";
+    private static final String KEY_ASMA_LAST_FIRED_MS = "asma_last_fired_epoch_ms";
 
     private static final int REQ_EXACT_ADHAN = 6101;
     private static final int REQ_SALAWAT = 6102;
@@ -32,6 +36,7 @@ public final class BackgroundReminderScheduler {
     private static final int REQ_PRE_ADHAN = 6105;
     private static final int REQ_IQAMA = 6106;
     private static final int REQ_LAST_THIRD = 6107;
+    private static final int REQ_ASMA_ALLAH = 6108;
 
     private BackgroundReminderScheduler() {}
 
@@ -59,6 +64,7 @@ public final class BackgroundReminderScheduler {
             scheduleNextLastThird(context, root);
             scheduleSalawatFromRoot(context, root, false);
             schedulePeriodicFromRoot(context, root, false);
+            scheduleAsmaFromRoot(context, root, false);
         } catch (Exception ignored) {
             // ignore malformed JSON
         }
@@ -199,6 +205,103 @@ public final class BackgroundReminderScheduler {
             schedulePeriodicFromRoot(context, new JSONObject(rawJson), true);
         } catch (Exception ignored) {
             // ignore
+        }
+    }
+
+    public static void scheduleNextAsma(Context context) {
+        if (context == null) return;
+        SharedPreferences widgetPrefs = context.getSharedPreferences(
+            PrayerWidgetHelper.PREFS_NAME,
+            Context.MODE_PRIVATE
+        );
+        String rawJson = widgetPrefs.getString(PrayerWidgetHelper.KEY_PAYLOAD_JSON, null);
+        if (rawJson == null || rawJson.isEmpty()) return;
+        try {
+            scheduleAsmaFromRoot(context, new JSONObject(rawJson), true);
+        } catch (Exception ignored) {
+            // ignore
+        }
+    }
+
+    public static void scheduleNextAsmaNoAdvance(Context context) {
+        if (context == null) return;
+        SharedPreferences widgetPrefs = context.getSharedPreferences(
+            PrayerWidgetHelper.PREFS_NAME,
+            Context.MODE_PRIVATE
+        );
+        String rawJson = widgetPrefs.getString(PrayerWidgetHelper.KEY_PAYLOAD_JSON, null);
+        if (rawJson == null || rawJson.isEmpty()) return;
+        try {
+            scheduleAsmaFromRoot(context, new JSONObject(rawJson), false);
+        } catch (Exception ignored) {
+            // ignore
+        }
+    }
+
+    public static void recordAsmaFired(Context context, long firedAtMs) {
+        if (context == null || firedAtMs <= 0L) return;
+        SharedPreferences state = context.getSharedPreferences(STATE_PREFS, Context.MODE_PRIVATE);
+        long existing = state.getLong(KEY_ASMA_LAST_FIRED_MS, 0L);
+        long effectiveFired = Math.max(existing, firedAtMs);
+        state.edit()
+            .putLong(KEY_ASMA_LAST_FIRED_MS, effectiveFired)
+            .remove(KEY_ASMA_NEXT_MS)
+            .commit();
+
+        SharedPreferences widgetPrefs = context.getSharedPreferences(
+            PrayerWidgetHelper.PREFS_NAME,
+            Context.MODE_PRIVATE
+        );
+        String rawJson = widgetPrefs.getString(PrayerWidgetHelper.KEY_PAYLOAD_JSON, null);
+        if (rawJson == null || rawJson.isEmpty()) return;
+        try {
+            scheduleAsmaFromRoot(context, new JSONObject(rawJson), false);
+        } catch (Exception ignored) {
+            // ignore
+        }
+    }
+
+    public static long getAsmaLastFiredMs(Context context) {
+        if (context == null) return 0L;
+        SharedPreferences state = context.getSharedPreferences(STATE_PREFS, Context.MODE_PRIVATE);
+        return Math.max(0L, state.getLong(KEY_ASMA_LAST_FIRED_MS, 0L));
+    }
+
+    public static long getAsmaBaselineMs(Context context, JSONObject root) {
+        if (context == null) return 0L;
+        SharedPreferences state = context.getSharedPreferences(STATE_PREFS, Context.MODE_PRIVATE);
+        long anchorMs = state.getLong(KEY_ASMA_ANCHOR_MS, 0L);
+        long lastFiredMs = state.getLong(KEY_ASMA_LAST_FIRED_MS, 0L);
+        if (root != null) {
+            JSONObject bg = root.optJSONObject("backgroundReminders");
+            if (bg != null) {
+                anchorMs = Math.max(anchorMs, bg.optLong("asmaAllahAnchorMs", 0L));
+                lastFiredMs = Math.max(lastFiredMs, bg.optLong("asmaAllahLastFiredMs", 0L));
+            }
+        }
+        return Math.max(anchorMs, lastFiredMs);
+    }
+
+    public static boolean isNowWithinAsmaAllowedHours(Context context) {
+        if (context == null) return true;
+        SharedPreferences widgetPrefs = context.getSharedPreferences(
+            PrayerWidgetHelper.PREFS_NAME,
+            Context.MODE_PRIVATE
+        );
+        String rawJson = widgetPrefs.getString(PrayerWidgetHelper.KEY_PAYLOAD_JSON, null);
+        if (rawJson == null || rawJson.isEmpty()) return true;
+        try {
+            JSONObject root = new JSONObject(rawJson);
+            JSONObject bg = root.optJSONObject("backgroundReminders");
+            if (bg == null) return true;
+            boolean respectQuiet = bg.optBoolean("asmaAllahRespectQuietHours", true);
+            boolean quietEnabled = bg.optBoolean("periodicQuietHoursEnabled", true);
+            if (!respectQuiet || !quietEnabled) return true;
+            String quietStart = bg.optString("periodicQuietStart", "23:00");
+            String quietEnd = bg.optString("periodicQuietEnd", "06:00");
+            return !isTimestampWithinQuietHours(System.currentTimeMillis(), quietStart, quietEnd);
+        } catch (Exception ignored) {
+            return true;
         }
     }
 
@@ -930,6 +1033,173 @@ public final class BackgroundReminderScheduler {
         if (am != null) {
             scheduleAllowWhileIdleFallback(am, nextTrigger, pi, canScheduleExactAlarms(context));
         }
+    }
+
+    private static void scheduleAsmaFromRoot(Context context, JSONObject root, boolean forceAdvance) {
+        JSONObject bg = root.optJSONObject("backgroundReminders");
+        JSONObject audio = root.optJSONObject("audioSettings");
+        boolean meetingMode = audio != null && audio.optBoolean("meetingModeEnabled", false);
+        boolean enabled = bg == null || bg.optBoolean("asmaAllahEnabled", true);
+        String scheduleMode = bg != null ? bg.optString("asmaAllahScheduleMode", "daily") : "daily";
+        if (!"interval".equals(scheduleMode)) {
+            scheduleMode = "daily";
+        }
+        String dailyTime = bg != null ? bg.optString("asmaAllahDailyTime", "08:00") : "08:00";
+        int intervalHours = bg != null ? Math.max(1, Math.min(24, bg.optInt("asmaAllahIntervalHours", 4))) : 4;
+        boolean respectQuiet = bg == null || bg.optBoolean("asmaAllahRespectQuietHours", true);
+        boolean quietEnabled = bg == null || bg.optBoolean("periodicQuietHoursEnabled", true);
+        boolean effectiveQuiet = respectQuiet && quietEnabled;
+        String quietStart = bg != null ? bg.optString("periodicQuietStart", "23:00") : "23:00";
+        String quietEnd = bg != null ? bg.optString("periodicQuietEnd", "06:00") : "06:00";
+        long payloadAnchorMs = bg != null ? Math.max(0L, bg.optLong("asmaAllahAnchorMs", 0L)) : 0L;
+        long payloadLastFiredMs = bg != null ? Math.max(0L, bg.optLong("asmaAllahLastFiredMs", 0L)) : 0L;
+
+        SharedPreferences state = context.getSharedPreferences(STATE_PREFS, Context.MODE_PRIVATE);
+        if (!enabled || meetingMode) {
+            state.edit().remove(KEY_ASMA_NEXT_MS).remove(KEY_ASMA_CONFIG_SIG).apply();
+            cancelAlarm(context, BackgroundAlarmReceiver.ACTION_ASMA_ALLAH_ALARM, REQ_ASMA_ALLAH);
+            return;
+        }
+
+        long now = System.currentTimeMillis();
+        long storedAnchorMs = state.getLong(KEY_ASMA_ANCHOR_MS, 0L);
+        long storedLastFiredMs = state.getLong(KEY_ASMA_LAST_FIRED_MS, 0L);
+        boolean anchorAdvanced = payloadAnchorMs > storedAnchorMs;
+
+        long effectiveAnchorMs = Math.max(payloadAnchorMs, storedAnchorMs);
+        long effectiveLastFiredMs = Math.max(payloadLastFiredMs, storedLastFiredMs);
+        if (effectiveAnchorMs <= 0L && effectiveLastFiredMs <= 0L) {
+            effectiveAnchorMs = now;
+        }
+
+        if (effectiveAnchorMs != storedAnchorMs || effectiveLastFiredMs != storedLastFiredMs) {
+            state.edit()
+                .putLong(KEY_ASMA_ANCHOR_MS, effectiveAnchorMs)
+                .putLong(KEY_ASMA_LAST_FIRED_MS, effectiveLastFiredMs)
+                .apply();
+        }
+
+        String configSig =
+            scheduleMode
+                + "|"
+                + dailyTime
+                + "|"
+                + intervalHours
+                + "|"
+                + effectiveQuiet
+                + "|"
+                + quietStart
+                + "|"
+                + quietEnd;
+
+        long savedNext = state.getLong(KEY_ASMA_NEXT_MS, 0L);
+        String savedSig = state.getString(KEY_ASMA_CONFIG_SIG, "");
+        long intervalMs = intervalHours * 3_600_000L;
+        long baselineMs = Math.max(effectiveAnchorMs, effectiveLastFiredMs);
+        if (forceAdvance) {
+            baselineMs = Math.max(baselineMs, now);
+        }
+
+        boolean savedValid =
+            !forceAdvance
+                && !anchorAdvanced
+                && configSig.equals(savedSig)
+                && savedNext > now + 2000L
+                && (!effectiveQuiet || !isTimestampWithinQuietHours(savedNext, quietStart, quietEnd));
+
+        if (savedValid && "interval".equals(scheduleMode)) {
+            savedValid = savedNext >= baselineMs + intervalMs - 1000L;
+        } else if (savedValid && "daily".equals(scheduleMode) && effectiveLastFiredMs > 0L) {
+            savedValid = Math.abs(savedNext - effectiveLastFiredMs) >= 120_000L;
+        }
+
+        long nextTrigger;
+        if (savedValid) {
+            nextTrigger = savedNext;
+        } else {
+            nextTrigger = computeNextAsmaTargetEpoch(
+                now,
+                scheduleMode,
+                dailyTime,
+                intervalHours,
+                baselineMs,
+                effectiveLastFiredMs,
+                effectiveQuiet,
+                quietStart,
+                quietEnd
+            );
+            if (nextTrigger <= now) {
+                state.edit().remove(KEY_ASMA_NEXT_MS).remove(KEY_ASMA_CONFIG_SIG).apply();
+                cancelAlarm(context, BackgroundAlarmReceiver.ACTION_ASMA_ALLAH_ALARM, REQ_ASMA_ALLAH);
+                return;
+            }
+            state.edit()
+                .putLong(KEY_ASMA_NEXT_MS, nextTrigger)
+                .putString(KEY_ASMA_CONFIG_SIG, configSig)
+                .apply();
+        }
+
+        Intent intent = new Intent(context, BackgroundAlarmReceiver.class);
+        intent.setAction(BackgroundAlarmReceiver.ACTION_ASMA_ALLAH_ALARM);
+        intent.putExtra("target_epoch_ms", nextTrigger);
+        PendingIntent pi = PendingIntent.getBroadcast(
+            context,
+            REQ_ASMA_ALLAH,
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
+        );
+
+        AlarmManager am = (AlarmManager) context.getSystemService(Context.ALARM_SERVICE);
+        if (am != null) {
+            scheduleAllowWhileIdleFallback(am, nextTrigger, pi, canScheduleExactAlarms(context));
+        }
+    }
+
+    private static long computeNextAsmaTargetEpoch(
+        long nowMs,
+        String scheduleMode,
+        String dailyTime,
+        int intervalHours,
+        long baselineMs,
+        long lastFiredMs,
+        boolean effectiveQuiet,
+        String quietStart,
+        String quietEnd
+    ) {
+        if ("daily".equals(scheduleMode)) {
+            int mins = parseHHmmMinutes(dailyTime, 8 * 60);
+            int h = mins / 60;
+            int m = mins % 60;
+            Calendar baseCal = Calendar.getInstance();
+            baseCal.setTimeInMillis(nowMs);
+            for (int dayOffset = 0; dayOffset < 7; dayOffset++) {
+                Calendar cand = (Calendar) baseCal.clone();
+                cand.add(Calendar.DAY_OF_YEAR, dayOffset);
+                cand.set(Calendar.HOUR_OF_DAY, h);
+                cand.set(Calendar.MINUTE, m);
+                cand.set(Calendar.SECOND, 0);
+                cand.set(Calendar.MILLISECOND, 0);
+                long ms = cand.getTimeInMillis();
+                if (ms <= nowMs + 1000L) continue;
+                if (lastFiredMs > 0L && Math.abs(ms - lastFiredMs) < 120_000L) continue;
+                if (effectiveQuiet && isTimestampWithinQuietHours(ms, quietStart, quietEnd)) {
+                    continue;
+                }
+                return ms;
+            }
+            return 0L;
+        }
+
+        long safeIntervalMs = Math.max(1, Math.min(24, intervalHours)) * 3_600_000L;
+        long effectiveBase = baselineMs > 0L ? baselineMs : nowMs;
+        long candidate = effectiveBase + safeIntervalMs;
+        if (candidate <= nowMs + 2000L) {
+            candidate = nowMs + (MainActivity.isAppInForeground ? safeIntervalMs : 5_000L);
+        }
+        if (!effectiveQuiet || !isTimestampWithinQuietHours(candidate, quietStart, quietEnd)) {
+            return candidate;
+        }
+        return getNextTimeAfterQuietHours(candidate, quietStart, quietEnd);
     }
 
     private static int parseHHmmMinutes(String hhmm, int fallbackMins) {

@@ -39,6 +39,7 @@ public final class PrayerNotificationHelper {
     public static final String CHANNEL_IQAMA_ID = "mihrab_iqama_heads_up_v2";
     private static final String LEGACY_CHANNEL_IQAMA_ID = "mihrab_iqama_channel";
     public static final String CHANNEL_LAST_THIRD_ID = "mihrab_last_third_heads_up_v1";
+    public static final String CHANNEL_ASMA_ALLAH_ID = "mihrab_asma_allah_heads_up_v1";
     public static final String CHANNEL_GENERAL_ALERT_ID = "mihrab_general_prayer_alerts_v1";
     public static final String ACTION_ADHAN_TRANSITION = "com.almawaqeet.mihrab.ACTION_ADHAN_TRANSITION";
 
@@ -50,6 +51,7 @@ public final class PrayerNotificationHelper {
     public static final int IQAMA_NOTIFICATION_ID = 5106;
     public static final int LAST_THIRD_NOTIFICATION_ID = 5107;
     public static final int GENERAL_ALERT_NOTIFICATION_ID = 5108;
+    public static final int ASMA_ALLAH_NOTIFICATION_ID = 5109;
 
     private static final int REQUEST_CODE_NOTIF_LAUNCH = 5201;
     private static final int REQUEST_CODE_ADHAN_LAUNCH = 5202;
@@ -66,6 +68,8 @@ public final class PrayerNotificationHelper {
     private static final int REQUEST_CODE_LAST_THIRD_LAUNCH = 5213;
     private static final int REQUEST_CODE_LAST_THIRD_STOP = 5214;
     private static final int REQUEST_CODE_GENERAL_ALERT_LAUNCH = 5215;
+    private static final int REQUEST_CODE_ASMA_ALLAH_FULLSCREEN = 5216;
+    private static final int REQUEST_CODE_ASMA_ALLAH_STOP = 5217;
 
     private PrayerNotificationHelper() {}
 
@@ -197,6 +201,20 @@ public final class PrayerNotificationHelper {
         lastThird.setLockscreenVisibility(Notification.VISIBILITY_PUBLIC);
         manager.createNotificationChannel(lastThird);
 
+        NotificationChannel asmaAllah = new NotificationChannel(
+            CHANNEL_ASMA_ALLAH_ID,
+            "أسماء الله الحسنى المجدولة",
+            NotificationManager.IMPORTANCE_HIGH
+        );
+        asmaAllah.setDescription("إشعار بارز وشاشة أسماء الله الحسنى المتزامنة مع الصوت حتى فوق التطبيقات وشاشة القفل");
+        asmaAllah.setSound(null, null); // Real Asma Allah audio is played by MihrabAudioService
+        asmaAllah.enableVibration(true);
+        asmaAllah.setVibrationPattern(new long[] { 0L, 120L });
+        asmaAllah.enableLights(true);
+        asmaAllah.setShowBadge(false);
+        asmaAllah.setLockscreenVisibility(Notification.VISIBILITY_PUBLIC);
+        manager.createNotificationChannel(asmaAllah);
+
         NotificationChannel generalAlert = new NotificationChannel(
             CHANNEL_GENERAL_ALERT_ID,
             "تنبيهات الصلاة والأذكار والوتر",
@@ -281,6 +299,15 @@ public final class PrayerNotificationHelper {
         if (context == null) return;
         try {
             NotificationManagerCompat.from(context).cancel(LAST_THIRD_NOTIFICATION_ID);
+        } catch (Exception ignored) {
+            // ignore
+        }
+    }
+
+    public static void cancelAsmaAllahNotification(Context context) {
+        if (context == null) return;
+        try {
+            NotificationManagerCompat.from(context).cancel(ASMA_ALLAH_NOTIFICATION_ID);
         } catch (Exception ignored) {
             // ignore
         }
@@ -809,6 +836,126 @@ public final class PrayerNotificationHelper {
             NotificationManagerCompat.from(context).notify(
                 LAST_THIRD_NOTIFICATION_ID,
                 buildLastThirdNotification(context, verseText, surah, reciterNameAr, fajrTime12)
+            );
+        } catch (Exception ignored) {
+            // ignore OEM notification errors
+        }
+    }
+
+    public static PendingIntent buildAsmaFullScreenPendingIntent(
+        Context context,
+        String voiceId
+    ) {
+        Intent fullScreenIntent = new Intent(context, AsmaAllahAlarmActivity.class);
+        fullScreenIntent.putExtra(
+            "voice_id",
+            (voiceId != null && !voiceId.isEmpty()) ? voiceId : "radio_tv"
+        );
+        fullScreenIntent.addFlags(
+            Intent.FLAG_ACTIVITY_NEW_TASK
+                | Intent.FLAG_ACTIVITY_SINGLE_TOP
+                | Intent.FLAG_ACTIVITY_CLEAR_TOP
+        );
+        int flags = PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE;
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            try {
+                android.os.Bundle options = ActivityOptions.makeBasic()
+                    .setPendingIntentBackgroundActivityStartMode(
+                        ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED
+                    )
+                    .toBundle();
+                return PendingIntent.getActivity(
+                    context,
+                    REQUEST_CODE_ASMA_ALLAH_FULLSCREEN,
+                    fullScreenIntent,
+                    flags,
+                    options
+                );
+            } catch (Throwable ignored) {
+                // fallback to standard PendingIntent below
+            }
+        }
+        return PendingIntent.getActivity(
+            context,
+            REQUEST_CODE_ASMA_ALLAH_FULLSCREEN,
+            fullScreenIntent,
+            flags
+        );
+    }
+
+    public static Notification buildAsmaAllahNotification(
+        Context context,
+        String voiceId,
+        String voiceTitleAr,
+        boolean useFullScreenIntent,
+        boolean onlyAlertOnce
+    ) {
+        ensureChannels(context);
+        AsmaAllahData.VoiceProfile profile = AsmaAllahData.getVoiceProfile(voiceId);
+        PendingIntent fullScreenPi = buildAsmaFullScreenPendingIntent(context, profile.id);
+
+        Intent stopIntent = new Intent(context, BackgroundAlarmReceiver.class);
+        stopIntent.setAction(BackgroundAlarmReceiver.ACTION_STOP_AUDIO_SERVICE);
+        PendingIntent stopPi = PendingIntent.getBroadcast(
+            context,
+            REQUEST_CODE_ASMA_ALLAH_STOP,
+            stopIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
+        );
+
+        String title = "✦ أسماء الله الحسنى · ٩٩ اسماً";
+        String body = (voiceTitleAr != null && !voiceTitleAr.isEmpty())
+            ? voiceTitleAr
+            : profile.nameAr;
+
+        NotificationCompat.Builder builder =
+            new NotificationCompat.Builder(context, CHANNEL_ASMA_ALLAH_ID)
+                .setSmallIcon(R.drawable.ic_stat_mihrab)
+                .setContentTitle(title)
+                .setContentText(body)
+                .setSubText("اضغط لعرض الأسماء الـ ٩٩ متزامنة مع الصوت")
+                .setTicker(title)
+                .setWhen(System.currentTimeMillis())
+                .setShowWhen(true)
+                .setStyle(
+                    new NotificationCompat.BigTextStyle()
+                        .bigText(body + "\n﴿ وَلِلَّهِ الْأَسْمَاءُ الْحُسْنَىٰ فَادْعُوهُ بِهَا ﴾")
+                        .setBigContentTitle(title)
+                )
+                .setPriority(NotificationCompat.PRIORITY_MAX)
+                .setCategory(NotificationCompat.CATEGORY_REMINDER)
+                .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+                .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
+                .setOnlyAlertOnce(onlyAlertOnce)
+                .setAutoCancel(true)
+                .setContentIntent(fullScreenPi)
+                .addAction(R.drawable.ic_stat_mihrab, "فتح شاشة الأسماء", fullScreenPi)
+                .addAction(R.drawable.ic_stat_mihrab, "إيقاف الصوت", stopPi);
+
+        if (useFullScreenIntent) {
+            builder.setFullScreenIntent(fullScreenPi, true);
+        }
+
+        return builder.build();
+    }
+
+    public static void showAsmaAllahNotification(
+        Context context,
+        String voiceId,
+        String voiceTitleAr,
+        boolean useFullScreenIntent,
+        boolean isTest
+    ) {
+        if (context == null || !hasNotificationPermission(context)) return;
+        ensureChannels(context);
+        try {
+            cancelAsmaAllahNotification(context);
+            String label = isTest && voiceTitleAr != null && !voiceTitleAr.isEmpty()
+                ? ("معاينة · " + voiceTitleAr)
+                : voiceTitleAr;
+            NotificationManagerCompat.from(context).notify(
+                ASMA_ALLAH_NOTIFICATION_ID,
+                buildAsmaAllahNotification(context, voiceId, label, useFullScreenIntent, false)
             );
         } catch (Exception ignored) {
             // ignore OEM notification errors

@@ -23,6 +23,7 @@ import { PrayerWidgetPreview } from './components/PrayerWidgetPreview';
 import { PostPrayerTasbihModal } from './components/PostPrayerTasbihModal';
 import { ScheduledAdhkarModal, ScheduledAdhkarModalState } from './components/ScheduledAdhkarModal';
 import { LastThirdNightModal } from './components/LastThirdNightModal';
+import { AsmaAllahModal } from './components/AsmaAllahModal';
 import {
   clearSchedulerFiredPrefix,
   createPrecisionClockTicker,
@@ -65,9 +66,14 @@ import { precacheEssentialAudioOnce } from './utils/offlineAudioManager';
 import { loadFastingPreferences, saveFastingPreferences } from './utils/fastingCalculator';
 import { backgroundService } from './utils/backgroundService';
 import {
+  ASMA_ALLAH_ANCHOR_STORAGE_KEY,
+  ASMA_ALLAH_LAST_DAILY_DATE_KEY,
+  ASMA_ALLAH_LAST_FIRED_STORAGE_KEY,
   SALAWAT_ANCHOR_STORAGE_KEY,
   SALAWAT_LAST_FIRED_STORAGE_KEY,
+  getAsmaLocalDateKey,
   getNextTimeAfterPeriodicQuietHours,
+  getTodayAsmaDailyTargetMs,
   isWithinPeriodicQuietHours,
   isWithinTimeWindow,
   readStoredTimestampMs,
@@ -83,6 +89,7 @@ import {
   isLikelyAndroidTvDevice,
   isNativeAndroidApp,
   openNativeAppInfoSettings,
+  recordNativeAsmaFired,
   recordNativeSalawatFired,
   requestNativeExactAlarmPermission,
   requestNativeFullScreenIntentPermission,
@@ -141,9 +148,12 @@ import {
 } from './utils/quietModeData';
 import {
   ADHAN_SOURCES,
+  ASMA_ALLAH_VOICES,
+  AsmaAllahVoiceModeOption,
   FAJR_ADHAN_SOURCES,
   adhanPlayer,
   getDuaSource,
+  normalizeAsmaAllahVoiceMode,
   normalizeSalawatVoiceMode,
   resolveValidAdhkarReciterForPeriod,
   SalawatVoiceProfile,
@@ -656,6 +666,29 @@ export default function App() {
       typeof window !== 'undefined' && localStorage.getItem('mihrab_duha_reminder_sound') !== null
         ? localStorage.getItem('mihrab_duha_reminder_sound') === 'true'
         : true,
+    asmaAllahEnabled:
+      typeof window !== 'undefined' && localStorage.getItem('asma_allah_enabled') !== null
+        ? localStorage.getItem('asma_allah_enabled') === 'true'
+        : true,
+    asmaAllahScheduleMode: (() => {
+      if (typeof window === 'undefined') return 'daily';
+      return localStorage.getItem('asma_allah_schedule_mode') === 'interval' ? 'interval' : 'daily';
+    })(),
+    asmaAllahDailyTime:
+      (typeof window !== 'undefined' ? localStorage.getItem('asma_allah_daily_time') : null) || '08:00',
+    asmaAllahIntervalHours: (() => {
+      if (typeof window === 'undefined') return 4;
+      const saved = Number(localStorage.getItem('asma_allah_interval_hours'));
+      return ([2, 3, 4, 6, 12].includes(saved) ? saved : 4) as 2 | 3 | 4 | 6 | 12;
+    })(),
+    asmaAllahVoiceMode: (() => {
+      if (typeof window === 'undefined') return 'rotate';
+      return normalizeAsmaAllahVoiceMode(localStorage.getItem('asma_allah_voice_mode'));
+    })(),
+    asmaAllahRespectQuietHours:
+      typeof window !== 'undefined' && localStorage.getItem('asma_allah_respect_quiet_hours') !== null
+        ? localStorage.getItem('asma_allah_respect_quiet_hours') === 'true'
+        : true,
   });
 
   const [autoThemeManualPause, setAutoThemeManualPause] = useState<boolean>(false);
@@ -818,6 +851,7 @@ export default function App() {
 
   const appMountedAtRef = React.useRef<number>(Date.now());
   const salawatConfigUpdatedAtRef = React.useRef<number>(0);
+  const asmaConfigUpdatedAtRef = React.useRef<number>(0);
   const lastThirdConfigUpdatedAtRef = React.useRef<number>(0);
   const [globalSilentMeetingAlert, setGlobalSilentMeetingAlert] = useState<{
     prayerNameAr: string;
@@ -831,10 +865,52 @@ export default function App() {
   const [scheduledAdhkarModal, setScheduledAdhkarModal] =
     useState<ScheduledAdhkarModalState | null>(null);
   const [isLastThirdModalOpen, setIsLastThirdModalOpen] = useState<boolean>(false);
+  const [asmaModalState, setAsmaModalState] = useState<{
+    isOpen: boolean;
+    autoPlayOnOpen: boolean;
+    voiceModeOverride?: AsmaAllahVoiceModeOption;
+    initialVoiceId?: 'radio_tv' | 'calm_sheikh';
+  }>({
+    isOpen: false,
+    autoPlayOnOpen: false,
+  });
   const [duhaSunriseBanner, setDuhaSunriseBanner] = useState<{
     title: string;
     subtitle: string;
   } | null>(null);
+
+  const openAsmaAllahModal = useCallback(
+    (options?: {
+      autoPlay?: boolean;
+      voiceMode?: AsmaAllahVoiceModeOption;
+      initialVoiceId?: 'radio_tv' | 'calm_sheikh';
+    }) => {
+      setShowSplashOverlay(false);
+      setAsmaModalState({
+        isOpen: true,
+        autoPlayOnOpen: options?.autoPlay ?? true,
+        voiceModeOverride: options?.voiceMode,
+        initialVoiceId: options?.initialVoiceId,
+      });
+    },
+    []
+  );
+
+  const asmaScheduleSummaryAr = React.useMemo(() => {
+    if (settings.asmaAllahEnabled === false) {
+      return 'التشغيل التلقائي متوقف';
+    }
+    if (settings.asmaAllahScheduleMode === 'interval') {
+      const hrs = settings.asmaAllahIntervalHours ?? 4;
+      return `تلقائياً كل ${toArabicDigits(hrs)} ساعات`;
+    }
+    return `يومياً الساعة ${formatTime12Ar(settings.asmaAllahDailyTime || '08:00')}`;
+  }, [
+    settings.asmaAllahEnabled,
+    settings.asmaAllahScheduleMode,
+    settings.asmaAllahIntervalHours,
+    settings.asmaAllahDailyTime,
+  ]);
 
   // Silent global audio unlock on first user interaction anywhere in the app
   useEffect(() => {
@@ -1321,6 +1397,13 @@ export default function App() {
       setFullScreenAdhanState((prev) => ({ ...prev, isOpen: false }));
       return true;
     }
+    if (asmaModalState.isOpen) {
+      if (adhanPlayer.getActiveType() === 'asma_allah') {
+        adhanPlayer.stopAsmaAllah();
+      }
+      setAsmaModalState((prev) => ({ ...prev, isOpen: false }));
+      return true;
+    }
     if (activeTab === 'family' && familyBackHandlerRef.current?.()) {
       return true;
     }
@@ -1364,6 +1447,7 @@ export default function App() {
     return false;
   }, [
     fullScreenAdhanState.isOpen,
+    asmaModalState.isOpen,
     activeTab,
     isSettingsOpen,
     isBackgroundPickerOpen,
@@ -1470,8 +1554,8 @@ export default function App() {
     const handleNativeShortcut = async () => {
       const action = await consumeNativeLaunchAction();
       if (!action) return;
-      const { route, adhanPrayerKey, adhanPrayerName, periodicReminderId } = action;
-      if (!route && !adhanPrayerKey && !periodicReminderId) return;
+      const { route, adhanPrayerKey, adhanPrayerName, periodicReminderId, asmaVoiceId } = action;
+      if (!route && !adhanPrayerKey && !periodicReminderId && !asmaVoiceId) return;
 
       setShowSplashOverlay(false);
       setIsSettingsOpen(false);
@@ -1488,6 +1572,17 @@ export default function App() {
           : 'dhuhr';
         setActiveTab('times');
         handleOpenFullScreenAdhanModal(safeKey, adhanPrayerName || undefined, false);
+        return;
+      }
+
+      if (asmaVoiceId) {
+        const safeVoiceId: 'radio_tv' | 'calm_sheikh' =
+          asmaVoiceId === 'calm_sheikh' ? 'calm_sheikh' : 'radio_tv';
+        setActiveTab('times');
+        openAsmaAllahModal({
+          autoPlay: true,
+          initialVoiceId: safeVoiceId,
+        });
         return;
       }
 
@@ -1535,6 +1630,35 @@ export default function App() {
       }
     };
 
+    const onNativeAsmaTriggered = (evt: Event) => {
+      const detail = (evt as CustomEvent<{ voiceId?: string }>).detail;
+      const safeVoiceId: 'radio_tv' | 'calm_sheikh' | undefined =
+        detail?.voiceId === 'calm_sheikh'
+          ? 'calm_sheikh'
+          : detail?.voiceId === 'radio_tv'
+            ? 'radio_tv'
+            : undefined;
+      openAsmaAllahModal({
+        autoPlay: !settings.meetingModeEnabled,
+        initialVoiceId: safeVoiceId,
+      });
+    };
+
+    const onOpenAsmaEvent = (evt: Event) => {
+      const detail = (
+        evt as CustomEvent<{
+          autoPlay?: boolean;
+          voiceMode?: AsmaAllahVoiceModeOption;
+          initialVoiceId?: 'radio_tv' | 'calm_sheikh';
+        }>
+      ).detail;
+      openAsmaAllahModal({
+        autoPlay: detail?.autoPlay ?? true,
+        voiceMode: detail?.voiceMode,
+        initialVoiceId: detail?.initialVoiceId,
+      });
+    };
+
     const reconcileNativeInteractiveState = async () => {
       const nativeState = await getNativeWidgetInteractiveState();
       if (!nativeState) return;
@@ -1568,6 +1692,12 @@ export default function App() {
       ) {
         writeStoredTimestampMs(SALAWAT_LAST_FIRED_STORAGE_KEY, nativeState.salawatLastFiredMs);
       }
+      if (
+        typeof nativeState.asmaLastFiredMs === 'number' &&
+        nativeState.asmaLastFiredMs > readStoredTimestampMs(ASMA_ALLAH_LAST_FIRED_STORAGE_KEY)
+      ) {
+        writeStoredTimestampMs(ASMA_ALLAH_LAST_FIRED_STORAGE_KEY, nativeState.asmaLastFiredMs);
+      }
     };
 
     void handleNativeShortcut();
@@ -1582,12 +1712,16 @@ export default function App() {
     };
     window.addEventListener('mihrabNativeShortcutCheck', onShortcutEvent);
     window.addEventListener('mihrabNativeAdhanTriggered', onNativeAdhanTriggered);
+    window.addEventListener('mihrabNativeAsmaTriggered', onNativeAsmaTriggered);
+    window.addEventListener('mihrab_open_asma_modal', onOpenAsmaEvent);
     return () => {
       unsubResume();
       window.removeEventListener('mihrabNativeShortcutCheck', onShortcutEvent);
       window.removeEventListener('mihrabNativeAdhanTriggered', onNativeAdhanTriggered);
+      window.removeEventListener('mihrabNativeAsmaTriggered', onNativeAsmaTriggered);
+      window.removeEventListener('mihrab_open_asma_modal', onOpenAsmaEvent);
     };
-  }, [prayerTimes, handleOpenFullScreenAdhanModal]);
+  }, [prayerTimes, handleOpenFullScreenAdhanModal, openAsmaAllahModal, settings.meetingModeEnabled]);
 
   const nativeNotifPromptedRef = React.useRef(false);
   useEffect(() => {
@@ -2105,6 +2239,174 @@ export default function App() {
     settings.periodicQuietStart,
     settings.periodicQuietEnd,
     settings.meetingModeEnabled,
+  ]);
+
+  // Scheduled Asma ul Husna Synchronized Window Scheduler (Daily time or N-hour interval)
+  useEffect(() => {
+    if (settings.asmaAllahEnabled === false || settings.meetingModeEnabled) return;
+
+    const scheduleMode = settings.asmaAllahScheduleMode === 'interval' ? 'interval' : 'daily';
+    const dailyTime = settings.asmaAllahDailyTime || '08:00';
+    const intervalHours = Math.max(1, Math.min(24, Math.round(settings.asmaAllahIntervalHours ?? 4)));
+    const intervalMs = intervalHours * 60 * 60_000;
+    const respectQuiet = settings.asmaAllahRespectQuietHours ?? true;
+    const quietEnabled = settings.periodicQuietHoursEnabled ?? true;
+    const quietStart = settings.periodicQuietStart || '23:00';
+    const quietEnd = settings.periodicQuietEnd || '06:00';
+
+    let cancelled = false;
+    let nativeHydrated = !isNativeAndroidApp();
+
+    const syncNativeAsmaTimestamp = async (): Promise<void> => {
+      if (!isNativeAndroidApp()) {
+        nativeHydrated = true;
+        return;
+      }
+      try {
+        const nativeState = await getNativeWidgetInteractiveState();
+        if (
+          nativeState &&
+          typeof nativeState.asmaLastFiredMs === 'number' &&
+          nativeState.asmaLastFiredMs > readStoredTimestampMs(ASMA_ALLAH_LAST_FIRED_STORAGE_KEY)
+        ) {
+          writeStoredTimestampMs(ASMA_ALLAH_LAST_FIRED_STORAGE_KEY, nativeState.asmaLastFiredMs);
+        }
+      } catch {
+        // ignore native read errors
+      } finally {
+        nativeHydrated = true;
+      }
+    };
+
+    const maybeTriggerAsma = () => {
+      if (cancelled || !nativeHydrated) return;
+      if (fullScreenAdhanState.isOpen) return;
+
+      const now = new Date();
+      const nowMs = now.getTime();
+
+      if (respectQuiet && quietEnabled && isWithinPeriodicQuietHours(now, quietStart, quietEnd)) {
+        return;
+      }
+      if (shouldSuppressGeneralNotification(loadQuietModeState(), now)) {
+        return;
+      }
+
+      const activeAudio = adhanPlayer.getActiveType();
+      const audioState = adhanPlayer.getState();
+      if (
+        (audioState === 'playing' || audioState === 'loading') &&
+        (activeAudio === 'adhan' ||
+          activeAudio === 'dua' ||
+          activeAudio === 'iqama' ||
+          activeAudio === 'pre_adhan_reminder' ||
+          activeAudio === 'asma_allah')
+      ) {
+        return;
+      }
+
+      const lastFiredMs = readStoredTimestampMs(ASMA_ALLAH_LAST_FIRED_STORAGE_KEY);
+
+      if (scheduleMode === 'daily') {
+        const todayTargetMs = getTodayAsmaDailyTargetMs(now, dailyTime);
+        if (nowMs < todayTargetMs - 250 || nowMs - todayTargetMs > 10 * 60_000) {
+          return;
+        }
+        const editedAfterSlotPassed =
+          asmaConfigUpdatedAtRef.current > 0 &&
+          nowMs - asmaConfigUpdatedAtRef.current < 180_000 &&
+          todayTargetMs < asmaConfigUpdatedAtRef.current - 5_000;
+        if (editedAfterSlotPassed) return;
+
+        const dailySlotKey = `${getAsmaLocalDateKey(now)}|${dailyTime}`;
+        try {
+          if (localStorage.getItem(ASMA_ALLAH_LAST_DAILY_DATE_KEY) === dailySlotKey) {
+            return;
+          }
+        } catch {
+          // ignore storage read error
+        }
+        if (lastFiredMs > 0 && lastFiredMs >= todayTargetMs - 60_000) {
+          return;
+        }
+
+        try {
+          localStorage.setItem(ASMA_ALLAH_LAST_DAILY_DATE_KEY, dailySlotKey);
+        } catch {
+          // ignore
+        }
+      } else {
+        const storedAnchorMs = readStoredTimestampMs(ASMA_ALLAH_ANCHOR_STORAGE_KEY);
+        if (storedAnchorMs <= 0 && lastFiredMs <= 0) {
+          writeStoredTimestampMs(ASMA_ALLAH_ANCHOR_STORAGE_KEY, nowMs);
+          return;
+        }
+        const effectiveAnchorMs = Math.max(storedAnchorMs, asmaConfigUpdatedAtRef.current);
+        const baselineMs = Math.max(effectiveAnchorMs, lastFiredMs);
+        if (nowMs < baselineMs + intervalMs) {
+          return;
+        }
+      }
+
+      writeStoredTimestampMs(ASMA_ALLAH_LAST_FIRED_STORAGE_KEY, nowMs);
+      void recordNativeAsmaFired(nowMs);
+
+      const chosenMode = normalizeAsmaAllahVoiceMode(settings.asmaAllahVoiceMode);
+      openAsmaAllahModal({
+        autoPlay: true,
+        voiceMode: chosenMode,
+      });
+
+      if (!isNativeAndroidApp() && settings.notificationsEnabled !== false) {
+        const chosenProfile =
+          chosenMode === 'calm_sheikh' ? ASMA_ALLAH_VOICES[1] : ASMA_ALLAH_VOICES[0];
+        backgroundService.sendPrayerNotification(
+          'تذكير أسماء الله الحسنى',
+          `${chosenProfile.nameAr} · وللّه الأسماء الحسنى فادعوه بها`,
+          settings.notificationMosqueTheme || 'auto',
+          'dhuhr'
+        );
+      }
+    };
+
+    const boot = async () => {
+      await syncNativeAsmaTimestamp();
+      if (!cancelled) {
+        maybeTriggerAsma();
+      }
+    };
+    void boot();
+
+    const timer = window.setInterval(maybeTriggerAsma, 1000);
+    const onVisibilityOrFocus = () => {
+      if (typeof document !== 'undefined' && !document.hidden) {
+        void boot();
+      }
+    };
+    window.addEventListener('focus', onVisibilityOrFocus);
+    document.addEventListener('visibilitychange', onVisibilityOrFocus);
+
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+      window.removeEventListener('focus', onVisibilityOrFocus);
+      document.removeEventListener('visibilitychange', onVisibilityOrFocus);
+    };
+  }, [
+    settings.asmaAllahEnabled,
+    settings.asmaAllahScheduleMode,
+    settings.asmaAllahDailyTime,
+    settings.asmaAllahIntervalHours,
+    settings.asmaAllahVoiceMode,
+    settings.asmaAllahRespectQuietHours,
+    settings.periodicQuietHoursEnabled,
+    settings.periodicQuietStart,
+    settings.periodicQuietEnd,
+    settings.meetingModeEnabled,
+    settings.notificationsEnabled,
+    settings.notificationMosqueTheme,
+    fullScreenAdhanState.isOpen,
+    openAsmaAllahModal,
   ]);
 
   // Global Last Third of the Night, Witr, and Suhoor monitor (fires strictly at the configured start time)
@@ -2897,6 +3199,56 @@ export default function App() {
           String(newSettings.duhaReminderSoundEnabled)
         );
       }
+      const asmaScheduleChanged =
+        (typeof newSettings.asmaAllahEnabled === 'boolean' &&
+          newSettings.asmaAllahEnabled !== settings.asmaAllahEnabled) ||
+        (newSettings.asmaAllahScheduleMode !== undefined &&
+          newSettings.asmaAllahScheduleMode !== settings.asmaAllahScheduleMode) ||
+        (newSettings.asmaAllahDailyTime !== undefined &&
+          newSettings.asmaAllahDailyTime !== settings.asmaAllahDailyTime) ||
+        (newSettings.asmaAllahIntervalHours !== undefined &&
+          newSettings.asmaAllahIntervalHours !== settings.asmaAllahIntervalHours) ||
+        (typeof newSettings.asmaAllahRespectQuietHours === 'boolean' &&
+          newSettings.asmaAllahRespectQuietHours !== settings.asmaAllahRespectQuietHours);
+
+      if (asmaScheduleChanged) {
+        const updatedAt = Date.now();
+        asmaConfigUpdatedAtRef.current = updatedAt;
+        writeStoredTimestampMs(ASMA_ALLAH_ANCHOR_STORAGE_KEY, updatedAt);
+        localStorage.removeItem(ASMA_ALLAH_LAST_DAILY_DATE_KEY);
+      }
+      if (typeof newSettings.asmaAllahEnabled === 'boolean') {
+        localStorage.setItem('asma_allah_enabled', String(newSettings.asmaAllahEnabled));
+      }
+      if (
+        newSettings.asmaAllahScheduleMode === 'daily' ||
+        newSettings.asmaAllahScheduleMode === 'interval'
+      ) {
+        localStorage.setItem('asma_allah_schedule_mode', newSettings.asmaAllahScheduleMode);
+      }
+      if (newSettings.asmaAllahDailyTime) {
+        localStorage.setItem('asma_allah_daily_time', newSettings.asmaAllahDailyTime);
+      }
+      if (
+        newSettings.asmaAllahIntervalHours === 2 ||
+        newSettings.asmaAllahIntervalHours === 3 ||
+        newSettings.asmaAllahIntervalHours === 4 ||
+        newSettings.asmaAllahIntervalHours === 6 ||
+        newSettings.asmaAllahIntervalHours === 12
+      ) {
+        localStorage.setItem('asma_allah_interval_hours', String(newSettings.asmaAllahIntervalHours));
+      }
+      if (newSettings.asmaAllahVoiceMode) {
+        const normalizedAsmaVoice = normalizeAsmaAllahVoiceMode(newSettings.asmaAllahVoiceMode);
+        updated.asmaAllahVoiceMode = normalizedAsmaVoice;
+        localStorage.setItem('asma_allah_voice_mode', normalizedAsmaVoice);
+      }
+      if (typeof newSettings.asmaAllahRespectQuietHours === 'boolean') {
+        localStorage.setItem(
+          'asma_allah_respect_quiet_hours',
+          String(newSettings.asmaAllahRespectQuietHours)
+        );
+      }
       return updated;
     });
   };
@@ -3444,6 +3796,30 @@ export default function App() {
                 : settings.eveningAdhkarTime || '17:00';
             triggerScheduledAdhkarPopup(period, targetTime, { isPreview: true });
           }}
+          onOpenAsmaAllahModal={(opts) => {
+            openAsmaAllahModal({
+              autoPlay: opts?.autoPlay ?? true,
+              voiceMode: opts?.voiceMode,
+            });
+          }}
+        />
+
+        {/* Global Synchronized 99 Names of Allah Modal */}
+        <AsmaAllahModal
+          isOpen={asmaModalState.isOpen}
+          onClose={() => setAsmaModalState((prev) => ({ ...prev, isOpen: false }))}
+          voiceMode={
+            asmaModalState.voiceModeOverride ||
+            normalizeAsmaAllahVoiceMode(settings.asmaAllahVoiceMode)
+          }
+          autoPlayOnOpen={asmaModalState.autoPlayOnOpen}
+          initialVoiceId={asmaModalState.initialVoiceId}
+          volume={
+            settings.volume <= 1
+              ? settings.volume
+              : Math.max(0.2, Math.min(1, (settings.volume ?? 80) / 100))
+          }
+          scheduleSummaryAr={asmaScheduleSummaryAr}
         />
 
         {/* Global Scheduled Morning/Evening Adhkar Centered Popup Modal */}

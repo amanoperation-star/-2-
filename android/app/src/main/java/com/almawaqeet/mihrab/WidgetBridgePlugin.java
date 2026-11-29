@@ -45,6 +45,7 @@ public class WidgetBridgePlugin extends Plugin {
     private static volatile String pendingAdhanPrayerKey = null;
     private static volatile String pendingAdhanPrayerName = null;
     private static volatile String pendingPeriodicReminderId = null;
+    private static volatile String pendingAsmaVoiceId = null;
 
     public static File getCachedAudioFile(Context context, String rawAssetPath) {
         if (context == null || rawAssetPath == null) return null;
@@ -80,6 +81,12 @@ public class WidgetBridgePlugin extends Plugin {
     public static void setPendingPeriodicReminderId(String reminderId) {
         if (reminderId != null && !reminderId.trim().isEmpty()) {
             pendingPeriodicReminderId = reminderId.trim();
+        }
+    }
+
+    public static void setPendingAsmaVoiceId(String voiceId) {
+        if (voiceId != null && !voiceId.trim().isEmpty()) {
+            pendingAsmaVoiceId = voiceId.trim();
         }
     }
 
@@ -486,6 +493,7 @@ public class WidgetBridgePlugin extends Plugin {
         );
         res.put("quietUpdatedAtMs", prefs.getLong(PrayerWidgetHelper.KEY_QUIET_UPDATED_MS, 0L));
         res.put("salawatLastFiredMs", BackgroundReminderScheduler.getSalawatLastFiredMs(context));
+        res.put("asmaLastFiredMs", BackgroundReminderScheduler.getAsmaLastFiredMs(context));
         call.resolve(res);
     }
 
@@ -498,6 +506,20 @@ public class WidgetBridgePlugin extends Plugin {
             firedAtMs = nowMs;
         }
         BackgroundReminderScheduler.recordSalawatFired(context, firedAtMs);
+        JSObject res = new JSObject();
+        res.put("recorded", true);
+        call.resolve(res);
+    }
+
+    @PluginMethod
+    public void recordAsmaFired(PluginCall call) {
+        Context context = getContext();
+        long nowMs = System.currentTimeMillis();
+        long firedAtMs = call.getData() != null ? call.getData().optLong("firedAtMs", nowMs) : nowMs;
+        if (firedAtMs <= 0L) {
+            firedAtMs = nowMs;
+        }
+        BackgroundReminderScheduler.recordAsmaFired(context, firedAtMs);
         JSObject res = new JSObject();
         res.put("recorded", true);
         call.resolve(res);
@@ -536,10 +558,12 @@ public class WidgetBridgePlugin extends Plugin {
         res.put("adhanPrayerKey", pendingAdhanPrayerKey);
         res.put("adhanPrayerName", pendingAdhanPrayerName);
         res.put("periodicReminderId", pendingPeriodicReminderId);
+        res.put("asmaVoiceId", pendingAsmaVoiceId);
         pendingShortcutRoute = null;
         pendingAdhanPrayerKey = null;
         pendingAdhanPrayerName = null;
         pendingPeriodicReminderId = null;
+        pendingAsmaVoiceId = null;
         call.resolve(res);
     }
 

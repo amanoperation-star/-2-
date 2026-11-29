@@ -64,6 +64,17 @@
             android:excludeFromRecents="true"
             android:theme="@style/AppTheme.AdhanAlarm" />
 
+        <!-- Full-Screen Lock-Screen Asma Allah Synchronized Screen -->
+        <activity
+            android:name=".AsmaAllahAlarmActivity"
+            android:exported="false"
+            android:launchMode="singleTop"
+            android:taskAffinity=""
+            android:showWhenLocked="true"
+            android:turnScreenOn="true"
+            android:excludeFromRecents="true"
+            android:theme="@style/AppTheme.AdhanAlarm" />
+
         <!-- Background Audio Foreground Service (Adhan & Salawat MP3 playback) -->
         <service
             android:name=".MihrabAudioService"
@@ -86,6 +97,7 @@
                 <action android:name="com.almawaqeet.mihrab.ACTION_SALAWAT_ALARM" />
                 <action android:name="com.almawaqeet.mihrab.ACTION_PERIODIC_REMINDER_ALARM" />
                 <action android:name="com.almawaqeet.mihrab.ACTION_LAST_THIRD_ALARM" />
+                <action android:name="com.almawaqeet.mihrab.ACTION_ASMA_ALLAH_ALARM" />
                 <action android:name="com.almawaqeet.mihrab.ACTION_STOP_AUDIO_SERVICE" />
                 <action android:name="android.intent.action.BOOT_COMPLETED" />
                 <action android:name="android.intent.action.LOCKED_BOOT_COMPLETED" />

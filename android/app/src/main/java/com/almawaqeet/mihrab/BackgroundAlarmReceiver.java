@@ -27,16 +27,19 @@ public class BackgroundAlarmReceiver extends BroadcastReceiver {
     public static final String ACTION_SALAWAT_ALARM = "com.almawaqeet.mihrab.ACTION_SALAWAT_ALARM";
     public static final String ACTION_PERIODIC_REMINDER_ALARM = "com.almawaqeet.mihrab.ACTION_PERIODIC_REMINDER_ALARM";
     public static final String ACTION_LAST_THIRD_ALARM = "com.almawaqeet.mihrab.ACTION_LAST_THIRD_ALARM";
+    public static final String ACTION_ASMA_ALLAH_ALARM = "com.almawaqeet.mihrab.ACTION_ASMA_ALLAH_ALARM";
     public static final String ACTION_STOP_AUDIO_SERVICE = "com.almawaqeet.mihrab.ACTION_STOP_AUDIO_SERVICE";
 
     private static final String KEY_SALAWAT_ROTATE_IDX = "salawat_rotate_idx";
     private static final String KEY_PRE_ADHAN_ROTATE_IDX = "pre_adhan_rotate_idx";
     private static final String KEY_IQAMA_ROTATE_IDX = "iqama_rotate_idx";
+    private static final String KEY_ASMA_ROTATE_IDX = "asma_rotate_idx";
     private static final String KEY_LAST_PERIODIC_ID = "last_periodic_id";
     private static final String KEY_LAST_ADHAN_FIRED_KEY = "last_adhan_fired_epoch_key";
     private static final String KEY_LAST_PRE_ADHAN_FIRED_KEY = "last_pre_adhan_fired_epoch_key";
     private static final String KEY_LAST_IQAMA_FIRED_KEY = "last_iqama_fired_epoch_key";
     private static final String KEY_LAST_THIRD_FIRED_KEY = "last_third_fired_epoch_key";
+    private static final String KEY_LAST_ASMA_FIRED_KEY = "last_asma_fired_epoch_key";
 
     private static final SalawatPreset[] SALAWAT_PRESETS = new SalawatPreset[] {
         new SalawatPreset(
@@ -151,6 +154,11 @@ public class BackgroundAlarmReceiver extends BroadcastReceiver {
             return;
         }
 
+        if (ACTION_ASMA_ALLAH_ALARM.equals(action)) {
+            handleAsmaAllahAlarm(context, intent, false);
+            return;
+        }
+
         if (
             Intent.ACTION_BOOT_COMPLETED.equals(action)
                 || Intent.ACTION_LOCKED_BOOT_COMPLETED.equals(action)
@@ -207,6 +215,10 @@ public class BackgroundAlarmReceiver extends BroadcastReceiver {
                 fake.putExtra("mosque_theme", st.mosqueTheme);
                 fake.putExtra("target_epoch_ms", System.currentTimeMillis());
                 handlePreAdhanAlarm(context, fake, true);
+            } else if ("asma_allah".equals(type)) {
+                Intent fake = new Intent(ACTION_ASMA_ALLAH_ALARM);
+                fake.putExtra("target_epoch_ms", System.currentTimeMillis());
+                handleAsmaAllahAlarm(context, fake, true);
             }
         } catch (Throwable ignored) {
             // Never crash the app process on UI preview test
@@ -226,6 +238,7 @@ public class BackgroundAlarmReceiver extends BroadcastReceiver {
         PrayerNotificationHelper.cancelPreAdhanNotification(context);
         PrayerNotificationHelper.cancelIqamaNotification(context);
         PrayerNotificationHelper.cancelLastThirdNotification(context);
+        PrayerNotificationHelper.cancelAsmaAllahNotification(context);
     }
 
     private static void handleAdhanAlarm(Context context, Intent intent, boolean isTest) {
@@ -1142,6 +1155,209 @@ public class BackgroundAlarmReceiver extends BroadcastReceiver {
                     fajrTime12
                 );
             }
+        }
+    }
+
+    private static AsmaAllahData.VoiceProfile resolveAsmaVoiceProfile(
+        Context context,
+        String voiceMode
+    ) {
+        if ("radio_tv".equals(voiceMode) || "calm_sheikh".equals(voiceMode)) {
+            return AsmaAllahData.getVoiceProfile(voiceMode);
+        }
+        SharedPreferences state = context.getSharedPreferences(
+            BackgroundReminderScheduler.STATE_PREFS,
+            Context.MODE_PRIVATE
+        );
+        int idx = state.getInt(KEY_ASMA_ROTATE_IDX, 0);
+        AsmaAllahData.VoiceProfile chosen =
+            AsmaAllahData.VOICES[Math.abs(idx) % AsmaAllahData.VOICES.length];
+        state.edit().putInt(KEY_ASMA_ROTATE_IDX, (idx + 1) % AsmaAllahData.VOICES.length).apply();
+        return chosen;
+    }
+
+    private static void handleAsmaAllahAlarm(Context context, Intent intent, boolean isTest) {
+        acquireBroadcastHandoffWakeLock(context);
+        SharedPreferences widgetPrefs = context.getSharedPreferences(
+            PrayerWidgetHelper.PREFS_NAME,
+            Context.MODE_PRIVATE
+        );
+        String rawJson = widgetPrefs.getString(PrayerWidgetHelper.KEY_PAYLOAD_JSON, null);
+        JSONObject root = null;
+        try {
+            if (rawJson != null && !rawJson.isEmpty()) {
+                root = new JSONObject(rawJson);
+            }
+        } catch (Exception ignored) {
+            // ignore
+        }
+
+        boolean enabled = true;
+        boolean notificationsEnabled = true;
+        boolean meetingMode = false;
+        String scheduleMode = "daily";
+        int intervalHours = 4;
+        String voiceMode = "rotate";
+        float volume = 0.92f;
+
+        if (root != null) {
+            JSONObject bg = root.optJSONObject("backgroundReminders");
+            if (bg != null) {
+                enabled = bg.optBoolean("asmaAllahEnabled", true);
+                scheduleMode = bg.optString("asmaAllahScheduleMode", "daily");
+                intervalHours = Math.max(1, Math.min(24, bg.optInt("asmaAllahIntervalHours", 4)));
+                voiceMode = bg.optString("asmaAllahVoiceMode", "rotate");
+            }
+            JSONObject audio = root.optJSONObject("audioSettings");
+            if (audio != null) {
+                notificationsEnabled = audio.optBoolean("notificationsEnabled", true);
+                meetingMode = audio.optBoolean("meetingModeEnabled", false);
+                volume = (float) audio.optDouble("volume", 0.92);
+            }
+        }
+
+        long nowMs = System.currentTimeMillis();
+        long targetEpochMs = intent != null ? intent.getLongExtra("target_epoch_ms", 0L) : 0L;
+
+        if (!isTest) {
+            if (
+                !enabled
+                    || meetingMode
+                    || isQuietModeSuppressingGeneral(root, nowMs)
+                    || !BackgroundReminderScheduler.isNowWithinAsmaAllowedHours(context)
+            ) {
+                BackgroundReminderScheduler.scheduleNextAsmaNoAdvance(context);
+                return;
+            }
+
+            SharedPreferences statePrefs = context.getSharedPreferences(
+                BackgroundReminderScheduler.STATE_PREFS,
+                Context.MODE_PRIVATE
+            );
+            String dedupeKey = targetEpochMs > 0L ? ("asma_" + targetEpochMs) : "";
+            String lastFiredKey = statePrefs.getString(KEY_LAST_ASMA_FIRED_KEY, "");
+            if (!dedupeKey.isEmpty() && dedupeKey.equals(lastFiredKey)) {
+                BackgroundReminderScheduler.scheduleNextAsmaNoAdvance(context);
+                return;
+            }
+
+            long lastFiredMs = BackgroundReminderScheduler.getAsmaLastFiredMs(context);
+            if (lastFiredMs > 0L && Math.abs(nowMs - lastFiredMs) < 90_000L) {
+                BackgroundReminderScheduler.scheduleNextAsmaNoAdvance(context);
+                return;
+            }
+
+            if ("interval".equals(scheduleMode)) {
+                long baselineMs = BackgroundReminderScheduler.getAsmaBaselineMs(context, root);
+                long minIntervalMs = intervalHours * 3_600_000L;
+                if (baselineMs > 0L && nowMs < baselineMs + minIntervalMs - 15_000L) {
+                    BackgroundReminderScheduler.scheduleNextAsmaNoAdvance(context);
+                    return;
+                }
+            }
+
+            if (!dedupeKey.isEmpty()) {
+                statePrefs.edit().putString(KEY_LAST_ASMA_FIRED_KEY, dedupeKey).commit();
+            }
+            BackgroundReminderScheduler.recordAsmaFired(context, nowMs);
+        }
+
+        AsmaAllahData.VoiceProfile profile = resolveAsmaVoiceProfile(context, voiceMode);
+        boolean screenOffOrLocked = isScreenOffOrLocked(context);
+
+        if (!isTest && MainActivity.isAppInForeground && !screenOffOrLocked) {
+            MainActivity.dispatchForegroundAsmaEvent(profile.id);
+            return;
+        }
+
+        if (screenOffOrLocked) {
+            wakeScreenBrieflyIfOff(context);
+        }
+
+        boolean postedEarlyNotif = false;
+        if ((notificationsEnabled || isTest) && PrayerNotificationHelper.hasNotificationPermission(context)) {
+            PrayerNotificationHelper.showAsmaAllahNotification(
+                context,
+                profile.id,
+                profile.nameAr,
+                true,
+                isTest
+            );
+            postedEarlyNotif = true;
+        }
+
+        Intent serviceIntent = new Intent(context, MihrabAudioService.class);
+        serviceIntent.setAction(MihrabAudioService.ACTION_PLAY_ASMA_ALLAH);
+        serviceIntent.putExtra("voice_id", profile.id);
+        serviceIntent.putExtra("volume", volume);
+        serviceIntent.putExtra("use_fullscreen_intent", true);
+        serviceIntent.putExtra("already_notified", postedEarlyNotif);
+
+        try {
+            ContextCompat.startForegroundService(context, serviceIntent);
+        } catch (Exception ignored) {
+            if (!postedEarlyNotif && (notificationsEnabled || isTest)) {
+                PrayerNotificationHelper.showAsmaAllahNotification(
+                    context,
+                    profile.id,
+                    profile.nameAr,
+                    true,
+                    isTest
+                );
+            }
+        }
+
+        if (isTest || WidgetBridgePlugin.canDrawOverlays(context) || screenOffOrLocked) {
+            launchAsmaActivityCompat(context, profile.id);
+        }
+    }
+
+    private static void launchAsmaActivityCompat(Context context, String voiceId) {
+        if (context == null) return;
+        String safeVoiceId = (voiceId != null && !voiceId.isEmpty()) ? voiceId : "radio_tv";
+        if (context instanceof Activity) {
+            final Activity hostActivity = (Activity) context;
+            hostActivity.runOnUiThread(() -> {
+                try {
+                    Intent uiIntent = new Intent(hostActivity, AsmaAllahAlarmActivity.class);
+                    uiIntent.putExtra("voice_id", safeVoiceId);
+                    uiIntent.addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP);
+                    hostActivity.startActivity(uiIntent);
+                } catch (Throwable ignored) {
+                    // ignore UI launch failure
+                }
+            });
+            return;
+        }
+        try {
+            PendingIntent fullPi = PrayerNotificationHelper.buildAsmaFullScreenPendingIntent(
+                context,
+                safeVoiceId
+            );
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                android.os.Bundle options = ActivityOptions.makeBasic()
+                    .setPendingIntentBackgroundActivityStartMode(
+                        ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED
+                    )
+                    .toBundle();
+                fullPi.send(context, 0, null, null, null, null, options);
+            } else {
+                fullPi.send();
+            }
+            return;
+        } catch (Throwable ignored) {
+            // Fallback to direct startActivity
+        }
+        try {
+            Intent fullIntent = new Intent(context, AsmaAllahAlarmActivity.class);
+            fullIntent.putExtra("voice_id", safeVoiceId);
+            fullIntent.addFlags(
+                Intent.FLAG_ACTIVITY_NEW_TASK
+                    | Intent.FLAG_ACTIVITY_SINGLE_TOP
+            );
+            context.startActivity(fullIntent);
+        } catch (Throwable ignored) {
+            // fullScreenIntent / heads-up notification will still present it cleanly
         }
     }
 

@@ -91,6 +91,25 @@ public class MainActivity extends BridgeActivity {
         }
     }
 
+    public static void dispatchForegroundAsmaEvent(String voiceId) {
+        MainActivity activity = activeInstance.get();
+        if (activity == null || activity.getBridge() == null || activity.getBridge().getWebView() == null) {
+            return;
+        }
+        try {
+            JSONObject detail = new JSONObject();
+            detail.put("voiceId", (voiceId != null && !voiceId.isEmpty()) ? voiceId : "radio_tv");
+            final String script =
+                "window.dispatchEvent(new CustomEvent('mihrabNativeAsmaTriggered', { detail: "
+                    + detail.toString()
+                    + " }));";
+            WebView webView = activity.getBridge().getWebView();
+            webView.post(() -> webView.evaluateJavascript(script, null));
+        } catch (Exception ignored) {
+            // ignore
+        }
+    }
+
     private boolean handleShortcutIntent(Intent intent) {
         if (intent == null) return false;
         boolean found = false;
@@ -115,6 +134,13 @@ public class MainActivity extends BridgeActivity {
         if (periodicId != null && !periodicId.trim().isEmpty()) {
             WidgetBridgePlugin.setPendingPeriodicReminderId(periodicId);
             intent.removeExtra("mihrab_periodic_reminder_id");
+            found = true;
+        }
+
+        String asmaVoice = intent.getStringExtra("mihrab_open_asma_voice");
+        if (asmaVoice != null && !asmaVoice.trim().isEmpty()) {
+            WidgetBridgePlugin.setPendingAsmaVoiceId(asmaVoice);
+            intent.removeExtra("mihrab_open_asma_voice");
             found = true;
         }
 
