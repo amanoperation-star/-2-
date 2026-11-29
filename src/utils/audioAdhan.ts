@@ -786,6 +786,7 @@ export function normalizeSalawatVoiceMode(mode: string | null | undefined): Sala
 export interface AsmaAllahVoiceProfile {
   id: 'radio_tv' | 'calm_sheikh';
   nameAr: string;
+  shortNameAr: string;
   styleAr: string;
   urls: string[];
   introOffsetSec: number;
@@ -799,6 +800,7 @@ export const ASMA_ALLAH_VOICES: AsmaAllahVoiceProfile[] = [
   {
     id: 'radio_tv',
     nameAr: 'الإذاعة والتلفزيون المصري (الشيوخ الأربعة)',
+    shortNameAr: 'الإذاعة والتلفزيون',
     styleAr: 'التسجيل الإذاعي والتلفزيوني الكلاسيكي الخالد',
     urls: [
       '/audio/asma-radio-tv.mp3',
@@ -811,6 +813,7 @@ export const ASMA_ALLAH_VOICES: AsmaAllahVoiceProfile[] = [
   {
     id: 'calm_sheikh',
     nameAr: 'الشيخ مشاري راشد العفاسي (صوت هادئ ومريح)',
+    shortNameAr: 'الشيخ مشاري العفاسي',
     styleAr: 'أداء روحي هادئ ومريح للقلب',
     urls: [
       '/audio/asma-calm-sheikh.mp3',
@@ -822,13 +825,23 @@ export const ASMA_ALLAH_VOICES: AsmaAllahVoiceProfile[] = [
   },
 ];
 
+export function getAvailableAsmaAllahVoices(): AsmaAllahVoiceProfile[] {
+  return ASMA_ALLAH_VOICES.filter(
+    (voice) =>
+      Array.isArray(voice.urls) &&
+      voice.urls.some((url) => typeof url === 'string' && url.trim().length > 0)
+  );
+}
+
 export function normalizeAsmaAllahVoiceMode(mode: string | null | undefined): AsmaAllahVoiceModeOption {
   if (mode === 'radio_tv' || mode === 'calm_sheikh') return mode;
   return 'rotate';
 }
 
 export function getAsmaAllahVoiceProfile(id: string | null | undefined): AsmaAllahVoiceProfile {
-  return ASMA_ALLAH_VOICES.find((v) => v.id === id) || ASMA_ALLAH_VOICES[0];
+  const available = getAvailableAsmaAllahVoices();
+  const pool = available.length > 0 ? available : ASMA_ALLAH_VOICES;
+  return pool.find((v) => v.id === id) || pool[0];
 }
 
 export function computeActiveAsmaNameNumber(
@@ -860,6 +873,29 @@ export function computeAsmaSeekRatioForName(
   const clampedName = Math.max(1, Math.min(99, Math.round(nameNumber)));
   const targetSec = safeIntro + ((clampedName - 1) / 99) * effectiveSpan;
   return Math.max(0, Math.min(0.99, targetSec / safeDuration));
+}
+
+export function computeAsmaNameTimeWindowSec(
+  nameNumber: number,
+  durationSec: number,
+  introOffsetSec: number = 11,
+  outroOffsetSec: number = 5
+): { startSec: number; endSec: number; durationSec: number } {
+  const safeDuration = Number.isFinite(durationSec) && durationSec > 20 ? durationSec : 202;
+  const safeIntro = Math.max(0, Math.min(safeDuration * 0.2, introOffsetSec));
+  const safeOutro = Math.max(0, Math.min(safeDuration * 0.15, outroOffsetSec));
+  const effectiveSpan = Math.max(10, safeDuration - safeIntro - safeOutro);
+  const clampedName = Math.max(1, Math.min(99, Math.round(nameNumber)));
+  const startSec = safeIntro + ((clampedName - 1) / 99) * effectiveSpan;
+  const endSec =
+    clampedName >= 99
+      ? safeDuration - safeOutro
+      : safeIntro + (clampedName / 99) * effectiveSpan;
+  return {
+    startSec,
+    endSec: Math.max(startSec + 0.5, endSec),
+    durationSec: safeDuration,
+  };
 }
 
 export interface PreAdhanVoiceProfile {
@@ -2638,7 +2674,7 @@ class AdhanPlayerManager {
     this.asmaAudio = new Audio();
     this.asmaAudio.preload = 'auto';
 
-    this.asmaAudio.addEventListener('timeupdate', () => {
+    const emitAsmaProgress = () => {
       if (!this.asmaAudio || this.activeType !== 'asma_allah') return;
       if (this.asmaAudio.src?.startsWith('data:audio/wav')) return;
       const cur = this.asmaAudio.currentTime || 0;
@@ -2655,7 +2691,11 @@ class AdhanPlayerManager {
       this.listeners.forEach((l) =>
         l.onAsmaProgress?.(cur, dur, activeNum, this.currentAsmaProfile)
       );
-    });
+    };
+
+    this.asmaAudio.addEventListener('timeupdate', emitAsmaProgress);
+    this.asmaAudio.addEventListener('loadedmetadata', emitAsmaProgress);
+    this.asmaAudio.addEventListener('durationchange', emitAsmaProgress);
 
     this.asmaAudio.addEventListener('play', () => {
       if (this.activeType === 'asma_allah' && !this.asmaAudio?.src?.startsWith('data:audio/wav')) {
@@ -2686,14 +2726,53 @@ class AdhanPlayerManager {
     });
   }
 
+  public playAsmaFallbackTone(volume: number = 0.75): boolean {
+    if (this.isMutedState) return false;
+    try {
+      const AudioContextClass =
+        window.AudioContext ||
+        (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+      if (!this.audioCtx && AudioContextClass) {
+        this.audioCtx = new AudioContextClass();
+      }
+      if (!this.audioCtx) return false;
+      if (this.audioCtx.state === 'suspended') {
+        void this.audioCtx.resume();
+      }
+      const ctx = this.audioCtx;
+      const now = ctx.currentTime;
+      const safeVol = Math.max(0.05, Math.min(0.28, volume * 0.22));
+      const notes = [440, 554.37, 659.25];
+      notes.forEach((freq, idx) => {
+        const startAt = now + idx * 0.24;
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(freq, startAt);
+        gain.gain.setValueAtTime(0.0001, startAt);
+        gain.gain.linearRampToValueAtTime(safeVol, startAt + 0.08);
+        gain.gain.exponentialRampToValueAtTime(0.0001, startAt + 0.95);
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+        osc.start(startAt);
+        osc.stop(startAt + 1.0);
+      });
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
   public selectAsmaAllahVoice(voiceModeOrId: string = 'rotate'): AsmaAllahVoiceProfile {
+    const available = getAvailableAsmaAllahVoices();
+    const pool = available.length > 0 ? available : ASMA_ALLAH_VOICES;
     const normalized = normalizeAsmaAllahVoiceMode(voiceModeOrId);
     if (normalized === 'rotate') {
-      const profile = ASMA_ALLAH_VOICES[this.asmaRotationIndex % ASMA_ALLAH_VOICES.length];
-      this.asmaRotationIndex = (this.asmaRotationIndex + 1) % ASMA_ALLAH_VOICES.length;
+      const profile = pool[this.asmaRotationIndex % pool.length];
+      this.asmaRotationIndex = (this.asmaRotationIndex + 1) % pool.length;
       return profile;
     }
-    return getAsmaAllahVoiceProfile(normalized);
+    return pool.find((v) => v.id === normalized) || pool[0];
   }
 
   public getCurrentAsmaProfile(): AsmaAllahVoiceProfile {
@@ -2727,8 +2806,9 @@ class AdhanPlayerManager {
   public async playAsmaAllah(
     voiceModeOrId: string = 'rotate',
     options?: { isAutoTrigger?: boolean; volume?: number; startNameNumber?: number }
-  ): Promise<{ status: 'playing' | 'blocked' | 'error'; profile: AsmaAllahVoiceProfile }> {
+  ): Promise<{ status: 'playing' | 'blocked' | 'error' | 'fallback_tone'; profile: AsmaAllahVoiceProfile }> {
     const isAuto = options?.isAutoTrigger ?? false;
+    const available = getAvailableAsmaAllahVoices();
     const profile = this.selectAsmaAllahVoice(voiceModeOrId);
 
     if (
@@ -2742,12 +2822,23 @@ class AdhanPlayerManager {
       return { status: 'blocked', profile };
     }
 
+    const vol = typeof options?.volume === 'number' ? Math.max(0.2, Math.min(1, options.volume)) : 0.92;
+
+    if (available.length === 0 || !profile || !Array.isArray(profile.urls) || profile.urls.length === 0) {
+      this.stop();
+      const tonePlayed = this.playAsmaFallbackTone(vol);
+      this.setState('idle', 'none');
+      this.notifyError('لا يتوفر مصدر صوتي مرتبط؛ تم تشغيل نغمة Web Audio كبديل أخير', false, 'asma_allah');
+      return { status: tonePlayed ? 'fallback_tone' : 'error', profile };
+    }
+
     this.stop();
     if (!this.asmaAudio) {
       this.initAsmaAudioElement();
     }
     if (!this.asmaAudio) {
-      return { status: 'error', profile };
+      const tonePlayed = this.playAsmaFallbackTone(vol);
+      return { status: tonePlayed ? 'fallback_tone' : 'error', profile };
     }
 
     const nonce = ++this.asmaPlayNonce;
@@ -2755,7 +2846,6 @@ class AdhanPlayerManager {
     this.activeType = 'asma_allah';
     this.setState('loading', 'asma_allah');
     this.asmaAudio.muted = this.isMutedState;
-    const vol = typeof options?.volume === 'number' ? Math.max(0.2, Math.min(1, options.volume)) : 0.92;
     this.asmaAudio.volume = this.isMutedState ? 0 : vol;
 
     let sawBlocked = false;
@@ -2790,6 +2880,21 @@ class AdhanPlayerManager {
         if (nonce !== this.asmaPlayNonce) {
           return { status: 'error', profile };
         }
+        if (
+          typeof startName === 'number' &&
+          startName >= 1 &&
+          startName <= 99 &&
+          Number.isFinite(this.asmaAudio.duration) &&
+          this.asmaAudio.duration > 20
+        ) {
+          const exactRatio = computeAsmaSeekRatioForName(
+            startName,
+            this.asmaAudio.duration,
+            profile.introOffsetSec,
+            profile.outroOffsetSec
+          );
+          this.asmaAudio.currentTime = exactRatio * this.asmaAudio.duration;
+        }
         this.isUnlocked = true;
         this.autoplayBlocked = false;
         this.setState('playing', 'asma_allah');
@@ -2817,11 +2922,18 @@ class AdhanPlayerManager {
       return { status: 'blocked', profile };
     }
 
+    const tonePlayed = !isAuto && this.playAsmaFallbackTone(vol);
     if (!isAuto) {
-      this.notifyError('تعذّر تشغيل تلاوة أسماء الله الحسنى حالياً', false, 'asma_allah');
+      this.notifyError(
+        tonePlayed
+          ? 'تعذّر تشغيل المصدر الصوتي؛ تم تشغيل نغمة Web Audio كبديل أخير'
+          : 'تعذّر تشغيل تلاوة أسماء الله الحسنى حالياً',
+        false,
+        'asma_allah'
+      );
     }
     this.setState('idle', 'none');
-    return { status: 'error', profile };
+    return { status: tonePlayed ? 'fallback_tone' : 'error', profile };
   }
 
   public pauseAsmaAllah(): void {
@@ -2831,7 +2943,7 @@ class AdhanPlayerManager {
     }
   }
 
-  public async resumeAsmaAllah(): Promise<'playing' | 'blocked' | 'error'> {
+  public async resumeAsmaAllah(): Promise<'playing' | 'blocked' | 'error' | 'fallback_tone'> {
     if (!this.asmaAudio || !this.asmaAudio.src || this.asmaAudio.src.startsWith('data:audio/wav')) {
       const res = await this.playAsmaAllah(this.currentAsmaProfile.id, { isAutoTrigger: false });
       return res.status;
@@ -2851,7 +2963,8 @@ class AdhanPlayerManager {
         this.setState('paused', 'asma_allah');
         return 'blocked';
       }
-      return 'error';
+      const tonePlayed = this.playAsmaFallbackTone();
+      return tonePlayed ? 'fallback_tone' : 'error';
     }
   }
 
