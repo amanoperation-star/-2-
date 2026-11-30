@@ -25,6 +25,7 @@ import {
   Plane,
   Pause,
   RefreshCw,
+  LocateFixed,
 } from 'lucide-react';
 import { PrayerTimeData, CityLocation, UserSettings, PrayerName } from '../types';
 import {
@@ -104,6 +105,7 @@ interface PrayerTimesCardProps {
   onOpenFullScreenAdhan?: (prayerKey: PrayerName, prayerNameAr?: string) => void;
   isGlobalFullScreenAdhanOpen?: boolean;
   onOpenLastThirdModal?: () => void;
+  onDetectGpsLocation?: () => Promise<{ ok: boolean; message: string }>;
 }
 
 interface PrayerInfo {
@@ -192,11 +194,14 @@ export const PrayerTimesCard: React.FC<PrayerTimesCardProps> = ({
   onOpenFullScreenAdhan,
   isGlobalFullScreenAdhanOpen = false,
   onOpenLastThirdModal,
+  onDetectGpsLocation,
 }) => {
   const [currentTime, setCurrentTime] = useState<Date>(new Date());
   const [nextPrayerKey, setNextPrayerKey] = useState<PrayerName>('fajr');
   const [timeRemaining, setTimeRemaining] = useState<string>('00:00:00');
   const [notificationsMuted, setNotificationsMuted] = useState<boolean>(!settings.notificationsEnabled);
+  const [isDetectingGps, setIsDetectingGps] = useState<boolean>(false);
+  const [gpsFeedback, setGpsFeedback] = useState<{ ok: boolean; text: string } | null>(null);
 
   // Audio player state
   const [playerState, setPlayerState] = useState<AudioPlayerState>('idle');
@@ -1194,6 +1199,54 @@ export const PrayerTimesCard: React.FC<PrayerTimesCardProps> = ({
               <span className="text-[#e5b869]/60" aria-hidden="true">|</span>
               <span className="text-[#fbbf24] font-semibold">{prayerTimes.hijriDate}</span>
             </p>
+
+            {/* Compact GPS Location Auto-Detect Button */}
+            {onDetectGpsLocation && (
+              <div className="flex flex-col items-center lg:items-start gap-1.5 pt-0.5">
+                <button
+                  type="button"
+                  disabled={isDetectingGps}
+                  onClick={async () => {
+                    if (isDetectingGps) return;
+                    setIsDetectingGps(true);
+                    setGpsFeedback(null);
+                    try {
+                      const res = await onDetectGpsLocation();
+                      setGpsFeedback({ ok: res.ok, text: res.message });
+                      if (res.ok) {
+                        window.setTimeout(() => setGpsFeedback(null), 5000);
+                      }
+                    } finally {
+                      setIsDetectingGps(false);
+                    }
+                  }}
+                  title="تحديد موقعك الجغرافي تلقائياً وضبط المواقيت والقبلة"
+                  className="min-h-[40px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#04120D]/85 border border-[#CFA632]/40 hover:border-[#F6D884] text-[#F6D884] text-xs font-bold transition-all cursor-pointer disabled:opacity-60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#F6D884]"
+                >
+                  {isDetectingGps ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin text-[#34D399] shrink-0" />
+                  ) : (
+                    <LocateFixed className="w-3.5 h-3.5 text-[#34D399] shrink-0" />
+                  )}
+                  <span>
+                    {isDetectingGps
+                      ? 'جاري تحديد الموقع...'
+                      : `تحديد موقعي تلقائياً (GPS) · ${currentLocation.nameAr}`}
+                  </span>
+                </button>
+                {gpsFeedback && (
+                  <p
+                    className={`text-[11px] font-semibold px-2.5 py-1 rounded-lg border ${
+                      gpsFeedback.ok
+                        ? 'bg-[#0A241C] border-[#34D399]/40 text-[#34D399]'
+                        : 'bg-amber-950/70 border-amber-500/40 text-amber-200'
+                    }`}
+                  >
+                    {gpsFeedback.text}
+                  </p>
+                )}
+              </div>
+            )}
 
             {/* Voluntary Fasting Reminder Capsule */}
             {(fastingInfo.isUpcomingSeason || fastingInfo.reminderMessage || isFastingIntent) && (

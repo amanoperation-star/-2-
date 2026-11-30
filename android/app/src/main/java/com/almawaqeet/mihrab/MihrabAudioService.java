@@ -213,6 +213,7 @@ public class MihrabAudioService extends Service {
             String cityNameAr = intent.getStringExtra("city_name");
             String sheikhName = intent.getStringExtra("sheikh_name");
             String primaryAsset = intent.getStringExtra("asset_path");
+            String[] remoteUrls = intent.getStringArrayExtra("remote_urls");
             String fallbackAsset = intent.getStringExtra("fallback_asset_path");
             autoDuaAfterAdhan = false;
             pendingDuaAssetPath = "";
@@ -230,7 +231,7 @@ public class MihrabAudioService extends Service {
 
             acquireTimedWakeLock(90 * 1000L);
             scheduleSafetyStop(65 * 1000L, false);
-            playAssetWithFallback(primaryAsset, fallbackAsset, AudioAttributes.USAGE_ALARM, false);
+            playAssetWithFallback(primaryAsset, remoteUrls, fallbackAsset, AudioAttributes.USAGE_ALARM, false);
             return START_NOT_STICKY;
         }
 

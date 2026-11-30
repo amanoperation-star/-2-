@@ -89,14 +89,14 @@ export const PrayerTracker: React.FC<PrayerTrackerProps> = ({
     if (field === 'completed') {
       updatedToday[prayerKey] = !updatedToday[prayerKey];
       if (!updatedToday[prayerKey]) {
-        // If unchecking completed, also uncheck mosque
         const mosqueKey = `${prayerKey}Mosque` as keyof PrayerTrackerEntry;
-        (updatedToday as any)[mosqueKey] = false;
+        (updatedToday as Record<string, unknown>)[mosqueKey] = false;
       }
     } else {
       const mosqueKey = `${prayerKey}Mosque` as keyof PrayerTrackerEntry;
-      (updatedToday as any)[mosqueKey] = !(todayEntry as any)[mosqueKey];
-      if ((updatedToday as any)[mosqueKey]) {
+      const nextMosque = !(todayEntry[mosqueKey] as boolean);
+      (updatedToday as Record<string, unknown>)[mosqueKey] = nextMosque;
+      if (nextMosque) {
         updatedToday[prayerKey] = true;
       }
     }
@@ -107,10 +107,9 @@ export const PrayerTracker: React.FC<PrayerTrackerProps> = ({
     });
   };
 
-  // Calculate past 7 days statistics
   const getWeeklyStats = () => {
     let totalCompleted = 0;
-    let totalPossible = 7 * 5;
+    const totalPossible = 7 * 5;
     let mosqueCount = 0;
 
     for (let i = 0; i < 7; i++) {
@@ -132,40 +131,45 @@ export const PrayerTracker: React.FC<PrayerTrackerProps> = ({
   };
 
   const weeklyStats = getWeeklyStats();
-
   const todayCompletedCount = PRAYERS_LIST.filter((p) => todayEntry[p.key]).length;
 
   return (
-    <div className="max-w-4xl mx-auto space-y-6 animate-fade-in">
-      {/* Header & Stats Banner */}
-      <div className="bg-gradient-to-br from-[#0c223a] via-[#091b2e] to-[#040e1b] border border-emerald-500/40 rounded-3xl p-6 md:p-8 shadow-xl flex flex-col md:flex-row items-center justify-between gap-6">
+    <div dir="rtl" className="max-w-4xl mx-auto space-y-6 animate-fade-in">
+      {/* Header & Stats Banner — Unified Royal Emerald & Gold Mihrab */}
+      <div
+        style={{
+          background: 'linear-gradient(145deg, #0E231C 0%, #04120D 100%)',
+          border: '1px solid rgba(207, 166, 50, 0.42)',
+        }}
+        className="theme-keep-light rounded-[26px] p-5 sm:p-7 shadow-[0_16px_42px_rgba(0,0,0,0.45)] flex flex-col md:flex-row items-center justify-between gap-5"
+      >
         <div className="space-y-2 text-center md:text-right">
-          <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-emerald-500/20 text-emerald-300 text-xs font-bold border border-emerald-500/40">
-            <Award className="w-4 h-4 text-amber-400" />
-            <span>متتبع الصلوات اليومية (Prayer Tracker)</span>
+          <div className="inline-flex items-center gap-2 text-xs font-bold text-[#34D399]">
+            <Award className="w-4 h-4 text-[#F6D884] shrink-0" />
+            <span>متتبع الصلوات اليومية</span>
           </div>
-          <h2 className="text-2xl md:text-3xl font-extrabold text-white font-amiri">
+          <h2 className="text-2xl md:text-3xl font-extrabold text-[#F6D884] font-amiri">
             متابعة أداء الصلوات في وقتها وفي المسجد
           </h2>
-          <p className="text-xs text-slate-300">
+          <p className="text-xs sm:text-sm text-slate-300">
             قال رسول الله ﷺ: «أحب الأعمال إلى الله الصلاة على وقتها»
           </p>
         </div>
 
-        {/* Weekly Score Circular Progress */}
-        <div className="flex items-center gap-4 bg-slate-950/60 p-4 rounded-2xl border border-emerald-800/40 shadow-inner">
+        {/* Weekly Score Summary */}
+        <div className="flex items-center gap-4 bg-[#04120D]/90 px-5 py-4 rounded-2xl border border-[#CFA632]/35 shadow-inner shrink-0">
           <div className="text-center">
-            <div className="text-3xl font-black text-emerald-400 font-mono">
+            <div className="text-3xl font-black text-[#34D399] font-mono tabular-nums">
               {weeklyStats.percentage}%
             </div>
-            <span className="text-[11px] text-slate-400 block mt-0.5">نسبة الالتزام الأسبوعية</span>
+            <span className="text-[11px] text-slate-300 block mt-0.5">الالتزام الأسبوعي</span>
           </div>
-          <div className="w-px h-10 bg-slate-800" />
+          <div className="w-px h-10 bg-[#CFA632]/25" />
           <div className="text-center">
-            <div className="text-2xl font-black text-amber-400 font-mono">
+            <div className="text-2xl font-black text-[#F6D884] font-mono tabular-nums">
               {weeklyStats.mosqueCount}
             </div>
-            <span className="text-[11px] text-slate-400 block mt-0.5">صلاة في المسجد جماعة</span>
+            <span className="text-[11px] text-slate-300 block mt-0.5">في المسجد جماعة</span>
           </div>
         </div>
       </div>
@@ -177,15 +181,21 @@ export const PrayerTracker: React.FC<PrayerTrackerProps> = ({
       />
 
       {/* Today Checklist Cards */}
-      <div className="bg-slate-900/80 border border-emerald-900/40 rounded-3xl p-6 md:p-8 shadow-xl space-y-4">
-        <div className="flex items-center justify-between border-b border-slate-800 pb-4">
-          <span className="text-xs text-slate-400 font-mono">
-            المكتمل اليوم: <strong className="text-emerald-400 text-base">{todayCompletedCount}</strong> / 5
-          </span>
-          <h3 className="text-lg font-bold text-white font-amiri flex items-center gap-2">
-            <Calendar className="w-4 h-4 text-emerald-400" />
+      <div
+        style={{
+          background: 'linear-gradient(155deg, #071E17 0%, #04120D 100%)',
+          border: '1px solid rgba(207, 166, 50, 0.35)',
+        }}
+        className="theme-keep-light rounded-[26px] p-5 sm:p-7 shadow-[0_14px_38px_rgba(0,0,0,0.45)] space-y-4"
+      >
+        <div className="flex items-center justify-between border-b border-[#CFA632]/20 pb-4 flex-wrap gap-2">
+          <h3 className="text-lg font-bold text-[#F6D884] font-amiri flex items-center gap-2">
+            <Calendar className="w-4 h-4 text-[#34D399] shrink-0" />
             <span>صلوات اليوم (اضغط لتعليم ما صليته):</span>
           </h3>
+          <span className="text-xs text-slate-300 font-mono tabular-nums">
+            المكتمل اليوم: <strong className="text-[#34D399] text-base">{todayCompletedCount}</strong> / 5
+          </span>
         </div>
 
         <div className="space-y-3">
@@ -197,56 +207,56 @@ export const PrayerTracker: React.FC<PrayerTrackerProps> = ({
             return (
               <div
                 key={prayer.key}
-                className={`p-4 md:p-5 rounded-2xl border transition-all flex flex-col sm:flex-row items-center justify-between gap-4 ${
+                className={`p-4 md:p-5 rounded-2xl border transition-all flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-4 ${
                   isDone
-                    ? 'bg-[#062426] border-emerald-500 shadow-md ring-1 ring-emerald-500/30'
-                    : 'bg-slate-950/60 border-slate-800 hover:border-slate-700'
+                    ? 'bg-[#0A241C] border-[#34D399]/60 shadow-md ring-1 ring-[#34D399]/25'
+                    : 'bg-[#04120D]/85 border-[#CFA632]/20 hover:border-[#CFA632]/45'
                 }`}
               >
-                {/* Checkbox buttons */}
-                <div className="flex items-center gap-2 w-full sm:w-auto justify-end sm:justify-start">
-                  {/* In Mosque Badge */}
-                  <button
-                    onClick={() => togglePrayer(prayer.key, 'mosque')}
-                    className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all border flex items-center gap-1.5 ${
-                      isMosque
-                        ? 'bg-amber-500 text-slate-950 border-amber-400 shadow'
-                        : 'bg-slate-900 border-slate-700 text-slate-400 hover:text-white'
-                    }`}
-                  >
-                    <span>🕌 في المسجد جماعة</span>
-                  </button>
-
-                  {/* Main Prayed Check */}
-                  <button
-                    onClick={() => togglePrayer(prayer.key, 'completed')}
-                    className={`flex items-center gap-2 px-4 py-2 rounded-xl text-sm font-bold transition-all border ${
-                      isDone
-                        ? 'bg-emerald-500 text-slate-950 border-emerald-400 shadow-md'
-                        : 'bg-slate-900 border-slate-700 text-slate-300 hover:border-slate-500'
-                    }`}
-                  >
-                    {isDone ? (
-                      <CheckCircle2 className="w-4 h-4 fill-current" />
-                    ) : (
-                      <Circle className="w-4 h-4" />
-                    )}
-                    <span>{isDone ? 'تمت الصلاة في وقتها ✓' : 'لم تُسجَّل بعد'}</span>
-                  </button>
-                </div>
-
                 {/* Prayer Name & Status */}
                 <div className="text-right">
                   <h4 className="text-xl font-bold text-white font-amiri tracking-wide">
                     صلاة {prayer.nameAr}
                   </h4>
-                  <span className="text-xs text-slate-400">
+                  <span className="text-xs text-slate-300">
                     {isMosque
                       ? 'صُليت في بيت من بيوت الله مع الجماعة'
                       : isDone
                       ? 'تمت الصلاة والحمد لله'
                       : 'بانتظار أدائها'}
                   </span>
+                </div>
+
+                {/* Action buttons (>=44px touch target & TV focus ring) */}
+                <div className="flex flex-wrap items-center gap-2 justify-end">
+                  <button
+                    type="button"
+                    onClick={() => togglePrayer(prayer.key, 'mosque')}
+                    className={`min-h-[44px] px-3.5 py-2 rounded-xl text-xs font-bold transition-all border flex items-center gap-1.5 whitespace-nowrap cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#F6D884] ${
+                      isMosque
+                        ? 'bg-gradient-to-r from-[#F6D884] to-[#CFA632] text-[#04120D] border-[#F6D884] shadow'
+                        : 'bg-[#071E17] border-[#CFA632]/30 text-slate-300 hover:text-[#F6D884]'
+                    }`}
+                  >
+                    <span>🕌 في المسجد جماعة</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => togglePrayer(prayer.key, 'completed')}
+                    className={`min-h-[44px] flex items-center gap-2 px-4 py-2 rounded-xl text-xs sm:text-sm font-bold transition-all border whitespace-nowrap cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#F6D884] ${
+                      isDone
+                        ? 'bg-[#34D399] text-[#04120D] border-emerald-300 shadow-md'
+                        : 'bg-[#071E17] border-[#CFA632]/30 text-slate-200 hover:border-[#F6D884]/60'
+                    }`}
+                  >
+                    {isDone ? (
+                      <CheckCircle2 className="w-4 h-4 fill-current shrink-0" />
+                    ) : (
+                      <Circle className="w-4 h-4 shrink-0" />
+                    )}
+                    <span>{isDone ? 'تمت الصلاة في وقتها ✓' : 'لم تُسجَّل بعد'}</span>
+                  </button>
                 </div>
               </div>
             );

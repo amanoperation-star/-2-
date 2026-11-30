@@ -6,14 +6,15 @@ import {
   Bell,
   BellOff,
   Check,
-  BookOpen,
   Sparkles,
   Flame,
   Copy,
   RotateCcw,
   Volume2,
+  Home,
+  Mic,
 } from 'lucide-react';
-import { UserSettings } from '../types';
+import { DuhaVerseVoiceMode, UserSettings } from '../types';
 import { DailyPrayerSurah } from '../utils/dailyPrayerSurahsData';
 import { toArabicDigits } from '../utils/khatmaData';
 import { adhanPlayer } from '../utils/audioAdhan';
@@ -21,14 +22,16 @@ import {
   DUHA_RAKAT_OPTIONS,
   DUHA_SUNRISE_HADITHS,
   DUHA_UPDATED_EVENT,
+  DUHA_VERSE_RECITERS,
+  DuhaAlertKind,
   DuhaTrackerState,
   SUNRISE_DUHA_ADHKAR,
   calculateDuhaSchedule,
   formatTime12Ar,
   getDuhaRankLabelAr,
-  getDuhaRecommendedSurahs,
   getDuhaStats,
   loadDuhaTrackerState,
+  normalizeDuhaVerseVoiceMode,
   saveDuhaTrackerState,
   setDuhaRakats,
 } from '../utils/duhaSunriseData';
@@ -40,7 +43,9 @@ interface DuhaSunriseSectionProps {
   dhuhrTime: string;
   settings: UserSettings;
   onUpdateSettings: (newSettings: Partial<UserSettings>) => void;
-  onOpenSurah: (surah: DailyPrayerSurah, contextLabel: string) => void;
+  onOpenSurah?: (surah: DailyPrayerSurah, contextLabel: string) => void;
+  onNavigateHome?: () => void;
+  onPreviewDuhaAlert?: (kind: DuhaAlertKind) => void;
 }
 
 export const DuhaSunriseSection: React.FC<DuhaSunriseSectionProps> = ({
@@ -48,7 +53,8 @@ export const DuhaSunriseSection: React.FC<DuhaSunriseSectionProps> = ({
   dhuhrTime,
   settings,
   onUpdateSettings,
-  onOpenSurah,
+  onNavigateHome,
+  onPreviewDuhaAlert,
 }) => {
   const [now, setNow] = useState<Date>(() => new Date());
   const [activeTab, setActiveTab] = useState<DuhaSectionTab>('timings');
@@ -76,7 +82,9 @@ export const DuhaSunriseSection: React.FC<DuhaSunriseSectionProps> = ({
   );
 
   const stats = useMemo(() => getDuhaStats(trackerState, now), [trackerState, now]);
-  const recommendedSurahs = useMemo(() => getDuhaRecommendedSurahs(), []);
+  const currentVoiceMode: DuhaVerseVoiceMode = normalizeDuhaVerseVoiceMode(
+    settings.duhaVerseVoiceMode
+  );
 
   const handleSelectRakats = (rakats: number) => {
     const prev = loadDuhaTrackerState();
@@ -157,19 +165,19 @@ export const DuhaSunriseSection: React.FC<DuhaSunriseSectionProps> = ({
       id="duha-sunrise-section"
       dir="rtl"
       aria-label="قسم صلاة الضحى والشروق"
-      className="rounded-3xl bg-gradient-to-br from-[#08241B] via-[#061A13] to-[#05140F] border border-[#CFA632]/55 p-4 sm:p-5 space-y-4 shadow-[0_14px_38px_rgba(0,0,0,0.45)] text-right"
+      className="theme-keep-light max-w-4xl mx-auto rounded-3xl bg-gradient-to-br from-[#08241B] via-[#061A13] to-[#04120D] border border-[#CFA632]/55 p-4 sm:p-6 space-y-5 shadow-[0_14px_38px_rgba(0,0,0,0.45)] text-right"
       style={{ fontFamily: "'Cairo', sans-serif" }}
     >
       {/* Standalone Section Header */}
       <div className="flex flex-wrap items-center justify-between gap-3 pb-3.5 border-b border-[#CFA632]/25">
         <div className="flex items-center gap-3 min-w-0">
-          <div className="w-11 h-11 rounded-2xl bg-[#05140F] border border-[#F6D884]/60 flex items-center justify-center text-[#F6D884] shadow-[0_0_16px_rgba(207,166,50,0.2)] shrink-0">
+          <div className="w-11 h-11 rounded-2xl bg-[#04120D] border border-[#F6D884]/60 flex items-center justify-center text-[#F6D884] shadow-[0_0_16px_rgba(207,166,50,0.2)] shrink-0">
             <Sun className="w-5 h-5" />
           </div>
           <div className="min-w-0">
-            <h3 className="font-amiri text-xl sm:text-2xl font-bold text-[#F6D884] leading-tight">
+            <h2 className="font-amiri text-xl sm:text-2xl font-bold text-[#F6D884] leading-tight">
               صلاة الضحى والشروق
-            </h3>
+            </h2>
             <p className="text-xs text-slate-300 mt-0.5 tabular-nums">
               <span className="text-[#34D399] font-semibold">{schedule.statusLabelAr}</span>
               <span aria-hidden="true" className="mx-1.5 text-[#CFA632]/60">·</span>
@@ -177,23 +185,34 @@ export const DuhaSunriseSection: React.FC<DuhaSunriseSectionProps> = ({
                 {schedule.nextMilestoneLabelAr}: {schedule.nextMilestoneTimeStr} (بعد{' '}
                 {schedule.remainingFormattedAr})
               </span>
+              <span aria-hidden="true" className="mx-1.5 text-[#CFA632]/60">·</span>
+              <span className="text-[#F6D884] font-semibold">
+                ركعات اليوم: {toArabicDigits(trackerState.todayRakats)} / ١٢
+              </span>
             </p>
           </div>
         </div>
 
-        <div className="text-xs font-bold tabular-nums text-[#F6D884]">
-          ركعات اليوم: <span className="text-[#34D399]">{toArabicDigits(trackerState.todayRakats)} / ١٢</span>
-        </div>
+        {onNavigateHome && (
+          <button
+            type="button"
+            onClick={onNavigateHome}
+            className="min-h-[44px] px-4 py-2 rounded-xl bg-gradient-to-r from-[#F6D884] via-[#E5BE53] to-[#CFA632] text-[#04120D] text-xs sm:text-sm font-black shadow-[0_6px_18px_rgba(207,166,50,0.3)] hover:brightness-105 active:scale-[0.98] transition-all flex items-center gap-1.5 whitespace-nowrap shrink-0 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#F6D884]"
+          >
+            <Home className="w-4 h-4 shrink-0" />
+            <span>الرئيسية</span>
+          </button>
+        )}
       </div>
 
       {/* Standalone Internal Sub-Tabs */}
-      <div className="grid grid-cols-3 gap-1.5 p-1 rounded-2xl bg-[#04100C] border border-[#CFA632]/30">
+      <div className="flex flex-wrap sm:grid sm:grid-cols-3 gap-1.5 p-1.5 rounded-2xl bg-[#04100C] border border-[#CFA632]/30">
         <button
           type="button"
           onClick={() => setActiveTab('timings')}
-          className={`min-h-[42px] px-2 rounded-xl text-xs font-bold transition-all whitespace-nowrap ${
+          className={`flex-1 min-w-fit min-h-[44px] px-3 py-2 rounded-xl text-xs font-bold flex items-center justify-center text-center whitespace-nowrap transition-all focus:outline-none focus-visible:ring-2 focus-visible:ring-[#F6D884] ${
             activeTab === 'timings'
-              ? 'bg-gradient-to-r from-[#F6D884] to-[#CFA632] text-[#04130E] shadow'
+              ? 'bg-gradient-to-r from-[#F6D884] to-[#CFA632] text-[#04120D] shadow'
               : 'text-slate-300 hover:text-[#F6D884]'
           }`}
         >
@@ -202,9 +221,9 @@ export const DuhaSunriseSection: React.FC<DuhaSunriseSectionProps> = ({
         <button
           type="button"
           onClick={() => setActiveTab('tracker')}
-          className={`min-h-[42px] px-2 rounded-xl text-xs font-bold transition-all whitespace-nowrap ${
+          className={`flex-1 min-w-fit min-h-[44px] px-3 py-2 rounded-xl text-xs font-bold flex items-center justify-center text-center whitespace-nowrap tabular-nums transition-all focus:outline-none focus-visible:ring-2 focus-visible:ring-[#F6D884] ${
             activeTab === 'tracker'
-              ? 'bg-gradient-to-r from-[#F6D884] to-[#CFA632] text-[#04130E] shadow'
+              ? 'bg-gradient-to-r from-[#F6D884] to-[#CFA632] text-[#04120D] shadow'
               : 'text-slate-300 hover:text-[#F6D884]'
           }`}
         >
@@ -213,13 +232,13 @@ export const DuhaSunriseSection: React.FC<DuhaSunriseSectionProps> = ({
         <button
           type="button"
           onClick={() => setActiveTab('virtues')}
-          className={`min-h-[42px] px-2 rounded-xl text-xs font-bold transition-all whitespace-nowrap ${
+          className={`flex-1 min-w-fit min-h-[44px] px-3 py-2 rounded-xl text-xs font-bold flex items-center justify-center text-center whitespace-nowrap transition-all focus:outline-none focus-visible:ring-2 focus-visible:ring-[#F6D884] ${
             activeTab === 'virtues'
-              ? 'bg-gradient-to-r from-[#F6D884] to-[#CFA632] text-[#04130E] shadow'
+              ? 'bg-gradient-to-r from-[#F6D884] to-[#CFA632] text-[#04120D] shadow'
               : 'text-slate-300 hover:text-[#F6D884]'
           }`}
         >
-          الفضل والسور
+          الفضل والأذكار
         </button>
       </div>
 
@@ -344,7 +363,7 @@ export const DuhaSunriseSection: React.FC<DuhaSunriseSectionProps> = ({
 
             {duhaReminderOn && (
               <div className="space-y-2 pt-1">
-                <div className="grid grid-cols-3 gap-1.5">
+                <div className="flex flex-wrap sm:grid sm:grid-cols-3 gap-1.5">
                   {[
                     { id: 'ishraq' as const, label: 'عند الإشراق' },
                     { id: 'peak' as const, label: 'أفضل وقت للضحى' },
@@ -354,7 +373,7 @@ export const DuhaSunriseSection: React.FC<DuhaSunriseSectionProps> = ({
                       key={opt.id}
                       type="button"
                       onClick={() => onUpdateSettings({ duhaReminderTiming: opt.id })}
-                      className={`min-h-[40px] px-2 rounded-xl border text-[11px] font-bold transition-all ${
+                      className={`flex-1 min-w-fit min-h-[44px] px-2.5 py-2 rounded-xl border text-[11px] font-bold flex items-center justify-center text-center whitespace-nowrap transition-all focus:outline-none focus-visible:ring-2 focus-visible:ring-[#F6D884] ${
                         duhaTiming === opt.id
                           ? 'bg-[#0B3325] border-[#34D399] text-[#34D399]'
                           : 'bg-[#071E17] border-[#CFA632]/25 text-slate-300 hover:border-[#F6D884]'
@@ -368,16 +387,97 @@ export const DuhaSunriseSection: React.FC<DuhaSunriseSectionProps> = ({
                 <button
                   type="button"
                   onClick={() => onUpdateSettings({ duhaReminderSoundEnabled: !duhaSoundOn })}
-                  className="w-full min-h-[40px] px-3 py-2 rounded-xl bg-[#071E17] border border-[#CFA632]/20 flex items-center justify-between text-xs"
+                  className="w-full min-h-[44px] px-3 py-2 rounded-xl bg-[#071E17] border border-[#CFA632]/20 flex items-center justify-between gap-2 text-xs focus:outline-none focus-visible:ring-2 focus-visible:ring-[#F6D884]"
                 >
-                  <span className="flex items-center gap-2 text-slate-200 font-semibold">
-                    <Volume2 className="w-4 h-4 text-[#F6D884]" />
-                    <span>تشغيل نغمة لطيفة عند التنبيه</span>
+                  <span className="flex items-center gap-2 text-slate-200 font-semibold text-right">
+                    <Volume2 className="w-4 h-4 text-[#F6D884] shrink-0" />
+                    <span>تشغيل تلاوة الآيات متواصلة عند التنبيه</span>
                   </span>
-                  <span className={duhaSoundOn ? 'text-[#34D399] font-bold' : 'text-slate-400'}>
+                  <span className={`shrink-0 ${duhaSoundOn ? 'text-[#34D399] font-bold' : 'text-slate-400'}`}>
                     {duhaSoundOn ? 'مفعّل' : 'صامت'}
                   </span>
                 </button>
+              </div>
+            )}
+
+            {/* Exclusive 3-Sheikh Voice Selector for Duha & Sunrise Alert Verses */}
+            <div className="pt-2 border-t border-[#CFA632]/20 space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                <span className="flex items-center gap-1.5 font-bold text-[#F6D884]">
+                  <Mic className="w-3.5 h-3.5 text-[#34D399] shrink-0" />
+                  <span>قارئ آيات تنبيه الشروق والضحى</span>
+                </span>
+                <span className="text-[11px] text-slate-400">
+                  ناصر القطامي · ياسر الدوسري · العفاسي
+                </span>
+              </div>
+
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => onUpdateSettings({ duhaVerseVoiceMode: 'rotate' })}
+                  className={`min-w-0 min-h-[44px] px-2.5 py-2 rounded-xl border text-xs font-bold flex items-center justify-center text-center leading-tight transition-all focus:outline-none focus-visible:ring-2 focus-visible:ring-[#F6D884] ${
+                    currentVoiceMode === 'rotate'
+                      ? 'bg-gradient-to-r from-[#F6D884] to-[#CFA632] border-[#F6D884] text-[#04120D]'
+                      : 'bg-[#071E17] border-[#CFA632]/25 text-slate-200 hover:border-[#F6D884]'
+                  }`}
+                >
+                  تبديل تلقائي
+                </button>
+                {DUHA_VERSE_RECITERS.map((reciter) => (
+                  <button
+                    key={reciter.id}
+                    type="button"
+                    onClick={() => onUpdateSettings({ duhaVerseVoiceMode: reciter.id })}
+                    className={`min-w-0 min-h-[44px] px-2.5 py-2 rounded-xl border text-xs font-bold flex items-center justify-center text-center leading-tight transition-all focus:outline-none focus-visible:ring-2 focus-visible:ring-[#F6D884] ${
+                      currentVoiceMode === reciter.id
+                        ? 'bg-[#0B3325] border-[#34D399] text-[#34D399]'
+                        : 'bg-[#071E17] border-[#CFA632]/25 text-slate-200 hover:border-[#F6D884]'
+                    }`}
+                  >
+                    {reciter.shortNameAr}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {/* Instant Alert + Verses Simulation Preview */}
+            {onPreviewDuhaAlert && (
+              <div className="pt-2 border-t border-[#CFA632]/20 space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                  <span className="font-bold text-slate-200">
+                    معاينة تنبيه الشروق والضحى بالآيات
+                  </span>
+                  <span className="text-[11px] text-slate-400">
+                    تظهر الآيات المختارة وتُتلى متواصلة عند التنبيه
+                  </span>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => onPreviewDuhaAlert('sunrise')}
+                    className="min-w-0 min-h-[44px] px-3 py-2 rounded-xl bg-[#071E17] hover:bg-[#0B2C22] border border-[#CFA632]/35 hover:border-[#F6D884] text-[#F6D884] text-xs font-bold flex items-center justify-center gap-1.5 text-center leading-tight focus:outline-none focus-visible:ring-2 focus-visible:ring-[#F6D884]"
+                  >
+                    <Sunrise className="w-4 h-4 shrink-0" />
+                    <span>معاينة تنبيه الشروق</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onPreviewDuhaAlert('duha_ishraq')}
+                    className="min-w-0 min-h-[44px] px-3 py-2 rounded-xl bg-[#071E17] hover:bg-[#0B2C22] border border-[#CFA632]/35 hover:border-[#F6D884] text-[#F6D884] text-xs font-bold flex items-center justify-center gap-1.5 text-center leading-tight focus:outline-none focus-visible:ring-2 focus-visible:ring-[#F6D884]"
+                  >
+                    <Sun className="w-4 h-4 shrink-0" />
+                    <span>معاينة تنبيه الإشراق</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onPreviewDuhaAlert('duha_peak')}
+                    className="min-w-0 min-h-[44px] px-3 py-2 rounded-xl bg-[#071E17] hover:bg-[#0B2C22] border border-[#34D399]/40 hover:border-[#34D399] text-[#34D399] text-xs font-bold flex items-center justify-center gap-1.5 text-center leading-tight focus:outline-none focus-visible:ring-2 focus-visible:ring-[#F6D884]"
+                  >
+                    <Sparkles className="w-4 h-4 shrink-0" />
+                    <span>معاينة ذروة الضحى</span>
+                  </button>
+                </div>
               </div>
             )}
           </div>
@@ -409,7 +509,7 @@ export const DuhaSunriseSection: React.FC<DuhaSunriseSectionProps> = ({
               )}
             </div>
 
-            <div className="grid grid-cols-6 gap-1.5">
+            <div className="grid grid-cols-3 sm:grid-cols-6 gap-2">
               {DUHA_RAKAT_OPTIONS.map((rakatVal, idx) => {
                 const isFilled = idx < rakatPairsCompleted;
                 const isExact = trackerState.todayRakats === rakatVal;
@@ -418,7 +518,7 @@ export const DuhaSunriseSection: React.FC<DuhaSunriseSectionProps> = ({
                     key={rakatVal}
                     type="button"
                     onClick={() => handleSelectRakats(isExact ? rakatVal - 2 : rakatVal)}
-                    className={`min-h-[54px] rounded-xl border flex flex-col items-center justify-center gap-0.5 transition-all active:scale-95 ${
+                    className={`min-w-0 min-h-[54px] rounded-xl border flex flex-col items-center justify-center gap-0.5 transition-all active:scale-95 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#F6D884] ${
                       isFilled
                         ? 'bg-[#0C3829] border-[#34D399] text-[#34D399]'
                         : 'bg-[#071E17] border-[#CFA632]/30 text-slate-300 hover:border-[#F6D884]'
@@ -495,13 +595,13 @@ export const DuhaSunriseSection: React.FC<DuhaSunriseSectionProps> = ({
               </div>
             </div>
 
-            <div className="grid grid-cols-7 gap-1.5">
+            <div className="grid grid-cols-7 gap-1 sm:gap-1.5">
               {stats.last7Days.map((day) => {
                 const done = day.rakats >= 2;
                 return (
                   <div
                     key={day.dateKey}
-                    className={`rounded-xl border py-2 px-1 flex flex-col items-center justify-center gap-1 ${
+                    className={`min-w-0 overflow-hidden rounded-xl border py-2 px-0.5 sm:px-1 flex flex-col items-center justify-center gap-1 ${
                       done
                         ? 'bg-[#0B3325] border-[#34D399]/60 text-[#34D399]'
                         : day.isToday
@@ -509,7 +609,9 @@ export const DuhaSunriseSection: React.FC<DuhaSunriseSectionProps> = ({
                           : 'bg-[#071E17] border-[#CFA632]/20 text-slate-400'
                     }`}
                   >
-                    <span className="text-[10px] font-bold">{day.dayLabelAr}</span>
+                    <span className="text-[9px] sm:text-[10px] font-bold truncate max-w-full">
+                      {day.dayLabelAr}
+                    </span>
                     <span className="text-xs font-mono font-extrabold tabular-nums">
                       {done ? toArabicDigits(day.rakats) : '—'}
                     </span>
@@ -521,32 +623,29 @@ export const DuhaSunriseSection: React.FC<DuhaSunriseSectionProps> = ({
         </div>
       )}
 
-      {/* Tab 3: Virtues, Recommended Surahs & Morning Adhkar */}
+      {/* Tab 3: Virtues & Morning Adhkar */}
       {activeTab === 'virtues' && (
         <div className="space-y-4">
-          {/* Surahs: Ash-Shams & Ad-Duha */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-            {recommendedSurahs.map((surah) => (
+          {onPreviewDuhaAlert && (
+            <div className="rounded-2xl bg-[#05140F]/85 border border-[#CFA632]/30 p-3.5 flex flex-wrap items-center justify-between gap-3">
+              <div className="space-y-0.5 min-w-0">
+                <div className="font-amiri text-base font-bold text-[#F6D884]">
+                  آيات الشروق والرزق والتسبيح
+                </div>
+                <p className="text-xs text-slate-300">
+                  تظهر الآيات المختارة مع التلاوة تلقائياً عند حلول تنبيه الشروق أو الضحى
+                </p>
+              </div>
               <button
-                key={surah.surahNumber}
                 type="button"
-                onClick={() => onOpenSurah(surah, 'صلاة الضحى والشروق')}
-                className="min-h-[54px] p-3 rounded-2xl bg-[#05140F] hover:bg-[#0B291F] border border-[#CFA632]/40 hover:border-[#F6D884] text-right flex items-center justify-between gap-3 transition-all"
+                onClick={() => onPreviewDuhaAlert('duha_ishraq')}
+                className="min-h-[44px] px-4 py-2 rounded-xl bg-gradient-to-r from-[#F6D884] to-[#CFA632] text-[#04120D] text-xs font-black flex items-center gap-1.5 whitespace-nowrap shrink-0 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#F6D884]"
               >
-                <div className="min-w-0">
-                  <div className="font-amiri text-base font-bold text-[#F6D884]">
-                    {surah.title}
-                  </div>
-                  <div className="text-[11px] text-slate-300 tabular-nums">
-                    {surah.revelationType} · {toArabicDigits(surah.ayahsCount)} آيات (بالتشكيل)
-                  </div>
-                </div>
-                <div className="w-9 h-9 rounded-xl bg-[#0A241C] border border-[#CFA632]/30 flex items-center justify-center text-[#34D399] shrink-0">
-                  <BookOpen className="w-4 h-4" />
-                </div>
+                <Sun className="w-4 h-4 shrink-0" />
+                <span>معاينة تنبيه الآيات الآن</span>
               </button>
-            ))}
-          </div>
+            </div>
+          )}
 
           {/* Prophetic Hadiths */}
           <div className="space-y-2.5">

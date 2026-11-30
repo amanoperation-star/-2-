@@ -16,6 +16,9 @@ import {
   Home,
   ChevronLeft,
   ChevronRight,
+  Sunrise,
+  Moon,
+  Sun,
 } from 'lucide-react';
 import { CityLocation, UserSettings } from '../types';
 import { WeatherWidget } from './WeatherWidget';
@@ -30,8 +33,34 @@ import {
 } from '../utils/khatmaData';
 
 interface NavbarProps {
-  activeTab: 'times' | 'tracker' | 'qibla' | 'adhkar' | 'quran' | 'ai' | 'companion' | 'commute' | 'family';
-  setActiveTab: (tab: 'times' | 'tracker' | 'qibla' | 'adhkar' | 'quran' | 'ai' | 'companion' | 'commute' | 'family') => void;
+  activeTab:
+    | 'times'
+    | 'tracker'
+    | 'qibla'
+    | 'adhkar'
+    | 'adhkar_schedule'
+    | 'quran'
+    | 'asma'
+    | 'fasting'
+    | 'duha'
+    | 'ai'
+    | 'companion'
+    | 'commute';
+  setActiveTab: (
+    tab:
+      | 'times'
+      | 'tracker'
+      | 'qibla'
+      | 'adhkar'
+      | 'adhkar_schedule'
+      | 'quran'
+      | 'asma'
+      | 'fasting'
+      | 'duha'
+      | 'ai'
+      | 'companion'
+      | 'commute'
+  ) => void;
   currentLocation: CityLocation;
   settings: UserSettings;
   onOpenSettings: () => void;
@@ -135,8 +164,21 @@ export const Navbar: React.FC<NavbarProps> = ({
     key === 'dhuhr' && isFriday ? 'الجمعة' : KHATMA_PRAYER_LABELS[key];
 
   const navigateToSection = (
-    tab: 'times' | 'tracker' | 'qibla' | 'adhkar' | 'quran' | 'ai' | 'companion' | 'commute' | 'family'
+    tab:
+      | 'times'
+      | 'tracker'
+      | 'qibla'
+      | 'adhkar'
+      | 'adhkar_schedule'
+      | 'quran'
+      | 'asma'
+      | 'fasting'
+      | 'duha'
+      | 'ai'
+      | 'companion'
+      | 'commute'
   ) => {
+    setKaabaOpen(false);
     if (tab === 'times' && onNavigateHome) {
       onNavigateHome();
     } else {
@@ -374,7 +416,7 @@ export const Navbar: React.FC<NavbarProps> = ({
                       </div>
                     </div>
                     <span className="px-2 py-0.5 rounded-full bg-[#10B981]/15 border border-[#34D399]/40 text-[#34D399] text-[9px] font-extrabold">
-                      ١٠ أقسام
+                      ١٣ قسماً
                     </span>
                   </div>
                   <div className="mt-2">
@@ -459,7 +501,7 @@ export const Navbar: React.FC<NavbarProps> = ({
                   {/* Box 2: العبادة والقرآن */}
                   <div className="rounded-xl bg-[#071E17] border border-[#D4AF37]/30 p-2 space-y-1.5">
                     <h2 className="text-[11px] font-bold text-[#F3D078] px-1">العبادة والقرآن</h2>
-                    <div className="grid grid-cols-3 gap-1">
+                    <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5">
                       <button
                         type="button"
                         onClick={() => navigateToSection('qibla')}
@@ -478,11 +520,43 @@ export const Navbar: React.FC<NavbarProps> = ({
                       </button>
                       <button
                         type="button"
+                        onClick={() => navigateToSection('adhkar_schedule')}
+                        className={mobileTileClass(activeTab === 'adhkar_schedule')}
+                      >
+                        <Sunrise className="w-4 h-4 text-[#F3D078] shrink-0" />
+                        <span className="text-[10px] leading-tight">أذكار الصباح والمساء</span>
+                      </button>
+                      <button
+                        type="button"
                         onClick={() => navigateToSection('quran')}
                         className={mobileTileClass(activeTab === 'quran')}
                       >
                         <span className="text-sm leading-none text-[#F3D078]" aria-hidden="true">۞</span>
                         <span className="text-[10px] leading-tight">خزائن النور</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => navigateToSection('asma')}
+                        className={mobileTileClass(activeTab === 'asma')}
+                      >
+                        <Sparkles className="w-4 h-4 text-[#F3D078] shrink-0" />
+                        <span className="text-[10px] leading-tight">أسماء الله الحسنى</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => navigateToSection('fasting')}
+                        className={mobileTileClass(activeTab === 'fasting')}
+                      >
+                        <Moon className="w-4 h-4 text-[#34D399] shrink-0" />
+                        <span className="text-[10px] leading-tight">الصيام والتطوع</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => navigateToSection('duha')}
+                        className={mobileTileClass(activeTab === 'duha')}
+                      >
+                        <Sun className="w-4 h-4 text-[#F3D078] shrink-0" />
+                        <span className="text-[10px] leading-tight">الضحى والشروق</span>
                       </button>
                     </div>
                   </div>
@@ -516,31 +590,6 @@ export const Navbar: React.FC<NavbarProps> = ({
                         <span className="text-[10px] leading-tight">وِرد الطريق</span>
                       </button>
                     </div>
-                  </div>
-
-                  {/* Box 4: الأسرة والمنزل */}
-                  <div className="rounded-xl bg-[#071E17] border border-[#D4AF37]/30 p-2 space-y-1.5">
-                    <h2 className="text-[11px] font-bold text-[#F3D078] px-1">الأسرة والمنزل</h2>
-                    <button
-                      type="button"
-                      onClick={() => navigateToSection('family')}
-                      className={`w-full min-h-[48px] px-3 py-2 rounded-xl border flex items-center justify-between gap-2 text-right transition-all ${
-                        activeTab === 'family'
-                          ? 'bg-[#0A241C] border-[#D4AF37] text-[#F3D078] font-bold'
-                          : 'bg-[#0A241C]/75 border-[#D4AF37]/20 text-slate-200 hover:border-[#D4AF37]/50'
-                      }`}
-                    >
-                      <div className="flex items-center gap-2 min-w-0">
-                        <div className="w-7 h-7 rounded-lg bg-[#04130E] border border-[#D4AF37]/35 flex items-center justify-center shrink-0">
-                          <Home className="w-3.5 h-3.5 text-[#F3D078]" />
-                        </div>
-                        <div className="min-w-0">
-                          <div className="text-xs font-bold text-[#F3D078]">البيت المسلم</div>
-                          <div className="text-[10px] text-slate-300 truncate">نظام الأسرة وشاشة التلفاز وتحفيز الأطفال...</div>
-                        </div>
-                      </div>
-                      <span className="text-[11px] font-bold text-[#34D399] shrink-0">دخول ›</span>
-                    </button>
                   </div>
                 </nav>
               )}
@@ -838,6 +887,18 @@ export const Navbar: React.FC<NavbarProps> = ({
             </button>
 
             <button
+              onClick={() => navigateToSection('adhkar_schedule')}
+              className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-xs font-medium transition-all whitespace-nowrap shrink-0 ${
+                activeTab === 'adhkar_schedule'
+                  ? 'bg-gradient-to-r from-[#e5b869]/25 via-emerald-700/40 to-teal-800/45 text-[#fbbf24] border border-[#e5b869]/55 shadow-[0_0_14px_rgba(229,184,105,0.2)] font-bold'
+                  : 'text-slate-300 hover:text-[#fbbf24] hover:bg-[#072a22]/60 border border-transparent'
+              }`}
+            >
+              <Sunrise className="w-3.5 h-3.5 text-[#fbbf24]" />
+              <span>أذكار الصباح والمساء</span>
+            </button>
+
+            <button
               onClick={() => navigateToSection('quran')}
               className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-xs font-medium transition-all whitespace-nowrap shrink-0 ${
                 activeTab === 'quran'
@@ -847,6 +908,42 @@ export const Navbar: React.FC<NavbarProps> = ({
             >
               <span className="text-xs leading-none text-[#fbbf24]">۞</span>
               <span>خزائن النور</span>
+            </button>
+
+            <button
+              onClick={() => navigateToSection('asma')}
+              className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-xs font-medium transition-all whitespace-nowrap shrink-0 ${
+                activeTab === 'asma'
+                  ? 'bg-gradient-to-r from-[#e5b869]/25 via-emerald-700/40 to-teal-800/45 text-[#fbbf24] border border-[#e5b869]/55 shadow-[0_0_14px_rgba(229,184,105,0.2)] font-bold'
+                  : 'text-slate-300 hover:text-[#fbbf24] hover:bg-[#072a22]/60 border border-transparent'
+              }`}
+            >
+              <Sparkles className="w-3.5 h-3.5 text-[#fbbf24]" />
+              <span>أسماء الله الحسنى</span>
+            </button>
+
+            <button
+              onClick={() => navigateToSection('fasting')}
+              className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-xs font-medium transition-all whitespace-nowrap shrink-0 ${
+                activeTab === 'fasting'
+                  ? 'bg-gradient-to-r from-[#e5b869]/25 via-emerald-700/40 to-teal-800/45 text-[#fbbf24] border border-[#e5b869]/55 shadow-[0_0_14px_rgba(229,184,105,0.2)] font-bold'
+                  : 'text-slate-300 hover:text-[#fbbf24] hover:bg-[#072a22]/60 border border-transparent'
+              }`}
+            >
+              <Moon className="w-3.5 h-3.5 text-emerald-400" />
+              <span>الصيام والتطوع</span>
+            </button>
+
+            <button
+              onClick={() => navigateToSection('duha')}
+              className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-xs font-medium transition-all whitespace-nowrap shrink-0 ${
+                activeTab === 'duha'
+                  ? 'bg-gradient-to-r from-[#e5b869]/25 via-emerald-700/40 to-teal-800/45 text-[#fbbf24] border border-[#e5b869]/55 shadow-[0_0_14px_rgba(229,184,105,0.2)] font-bold'
+                  : 'text-slate-300 hover:text-[#fbbf24] hover:bg-[#072a22]/60 border border-transparent'
+              }`}
+            >
+              <Sun className="w-3.5 h-3.5 text-[#fbbf24]" />
+              <span>الضحى والشروق</span>
             </button>
 
             <button
@@ -885,19 +982,6 @@ export const Navbar: React.FC<NavbarProps> = ({
             >
               <TrainFront className="w-3.5 h-3.5 text-emerald-400" />
               <span>🚇 وِرد الطريق</span>
-            </button>
-
-            <button
-              onClick={() => navigateToSection('family')}
-              className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-xs font-medium transition-all whitespace-nowrap shrink-0 ${
-                activeTab === 'family'
-                  ? 'bg-gradient-to-r from-[#e5b869]/25 via-emerald-700/40 to-teal-800/45 text-[#fbbf24] border border-[#e5b869]/55 shadow-[0_0_14px_rgba(229,184,105,0.2)] font-bold'
-                  : 'text-slate-300 hover:text-[#fbbf24] hover:bg-[#072a22]/60 border border-transparent'
-              }`}
-              title="نظام البيت المسلم للأسرة وشاشة التلفاز وتحفيز الأطفال على الصلاة"
-            >
-              <Home className="w-3.5 h-3.5 text-[#fbbf24]" />
-              <span>البيت المسلم</span>
             </button>
           </nav>
         </div>

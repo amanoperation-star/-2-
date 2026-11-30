@@ -1,3 +1,4 @@
+import { DuhaVerseVoiceMode } from '../types';
 import { DAILY_PRAYER_SURAHS, DailyPrayerSurah } from './dailyPrayerSurahsData';
 import { toArabicDigits } from './khatmaData';
 
@@ -464,4 +465,238 @@ export function getDuhaRecommendedSurahs(): DailyPrayerSurah[] {
   const duha = fajrGroup.surahs.find((s) => s.surahNumber === 93);
   const shams = fajrGroup.surahs.find((s) => s.surahNumber === 91);
   return [shams, duha].filter((item): item is DailyPrayerSurah => Boolean(item));
+}
+
+export type DuhaAlertKind = 'sunrise' | 'duha_ishraq' | 'duha_peak';
+export type DuhaVerseCategory = 'sunrise_tasbih' | 'duha_light' | 'rizq_blessing';
+export type DuhaReciterId = 'qatami' | 'dosari' | 'alafasy';
+
+export interface DuhaVerseReciterInfo {
+  id: DuhaReciterId;
+  nameAr: string;
+  shortNameAr: string;
+  everyayahFolder: string;
+}
+
+export const DUHA_VERSE_RECITERS: DuhaVerseReciterInfo[] = [
+  {
+    id: 'qatami',
+    nameAr: 'الشيخ ناصر القطامي',
+    shortNameAr: 'ناصر القطامي',
+    everyayahFolder: 'Nasser_Alqatami_128kbps',
+  },
+  {
+    id: 'dosari',
+    nameAr: 'الشيخ ياسر الدوسري',
+    shortNameAr: 'ياسر الدوسري',
+    everyayahFolder: 'Yasser_Ad-Dussary_128kbps',
+  },
+  {
+    id: 'alafasy',
+    nameAr: 'الشيخ مشاري راشد العفاسي',
+    shortNameAr: 'مشاري العفاسي',
+    everyayahFolder: 'Alafasy_128kbps',
+  },
+];
+
+export interface DuhaSunriseVerse {
+  id: string;
+  category: DuhaVerseCategory;
+  categoryLabelAr: string;
+  verse: string;
+  surahLabelAr: string;
+  verseCodes: string[];
+  reflectionAr: string;
+}
+
+export const DUHA_SUNRISE_VERSES: DuhaSunriseVerse[] = [
+  {
+    id: 'taha_130',
+    category: 'sunrise_tasbih',
+    categoryLabelAr: 'التسبيح قبل طلوع الشمس',
+    verse:
+      '﴿ فَاصْبِرْ عَلَىٰ مَا يَقُولُونَ وَسَبِّحْ بِحَمْدِ رَبِّكَ قَبْلَ طُلُوعِ الشَّمْسِ وَقَبْلَ غُرُوبِهَا ۖ وَمِنْ آنَاءِ اللَّيْلِ فَسَبِّحْ وَأَطْرَافَ النَّهَارِ لَعَلَّكَ تَرْضَىٰ ﴾',
+    surahLabelAr: 'سورة طه · الآية ١٣٠',
+    verseCodes: ['020130'],
+    reflectionAr: 'بداية الصباح بالتسبيح قبل طلوع الشمس مفتاحُ الرضا وانشراح الصدر.',
+  },
+  {
+    id: 'qaf_39',
+    category: 'sunrise_tasbih',
+    categoryLabelAr: 'التسبيح قبل طلوع الشمس',
+    verse:
+      '﴿ فَاصْبِرْ عَلَىٰ مَا يَقُولُونَ وَسَبِّحْ بِحَمْدِ رَبِّكَ قَبْلَ طُلُوعِ الشَّمْسِ وَقَبْلَ الْغُرُوبِ ﴾',
+    surahLabelAr: 'سورة ق · الآية ٣٩',
+    verseCodes: ['050039'],
+    reflectionAr: 'من أعظم ما يُستعان به على الثبات والسكينة الذكرُ عند طلوع الشمس.',
+  },
+  {
+    id: 'ghafir_55',
+    category: 'sunrise_tasbih',
+    categoryLabelAr: 'التسبيح والاستغفار',
+    verse:
+      '﴿ فَاصْبِرْ إِنَّ وَعْدَ اللَّهِ حَقٌّ وَاسْتَغْفِرْ لِذَنبِكَ وَسَبِّحْ بِحَمْدِ رَبِّكَ بِالْعَشِيِّ وَالْإِبْكَارِ ﴾',
+    surahLabelAr: 'سورة غافر · الآية ٥٥',
+    verseCodes: ['040055'],
+    reflectionAr: 'جمع الله بين الصبر والاستغفار والتسبيح في أول النهار وآخره.',
+  },
+  {
+    id: 'ahzab_41_42',
+    category: 'sunrise_tasbih',
+    categoryLabelAr: 'التسبيح في البُكرة',
+    verse:
+      '﴿ يَا أَيُّهَا الَّذِينَ آمَنُوا اذْكُرُوا اللَّهَ ذِكْرًا كَثِيرًا ۝ وَسَبِّحُوهُ بُكْرَةً وَأَصِيلًا ﴾',
+    surahLabelAr: 'سورة الأحزاب · الآيتان ٤١ – ٤٢',
+    verseCodes: ['033041', '033042'],
+    reflectionAr: 'البُكرةُ وقت البركة ومضاعفة الأجور لمن عمّر صباحه بالذكر.',
+  },
+  {
+    id: 'duha_1_5',
+    category: 'duha_light',
+    categoryLabelAr: 'الشروق والضحى',
+    verse:
+      '﴿ وَالضُّحَىٰ ۝ وَاللَّيْلِ إِذَا سَجَىٰ ۝ مَا وَدَّعَكَ رَبُّكَ وَمَا قَلَىٰ ۝ وَلَلْآخِرَةُ خَيْرٌ لَّكَ مِنَ الْأُولَىٰ ۝ وَلَسَوْفَ يُعْطِيكَ رَبُّكَ فَتَرْضَىٰ ﴾',
+    surahLabelAr: 'سورة الضحى · الآيات ١ – ٥',
+    verseCodes: ['093001', '093002', '093003', '093004', '093005'],
+    reflectionAr: 'بشارة ربانية في صدر النهار بأن عطاء الله آتٍ ومستقبلَك خيرٌ مما مضى.',
+  },
+  {
+    id: 'shams_1_3',
+    category: 'duha_light',
+    categoryLabelAr: 'الشروق والضحى',
+    verse:
+      '﴿ وَالشَّمْسِ وَضُحَاهَا ۝ وَالْقَمَرِ إِذَا تَلَاهَا ۝ وَالنَّهَارِ إِذَا جَلَّاهَا ﴾',
+    surahLabelAr: 'سورة الشمس · الآيات ١ – ٣',
+    verseCodes: ['091001', '091002', '091003'],
+    reflectionAr: 'أقسم الله بوقت الضحى وإشراق النهار لعظم بركته في حياة المؤمن.',
+  },
+  {
+    id: 'nur_36',
+    category: 'duha_light',
+    categoryLabelAr: 'التسبيح في الغدو',
+    verse:
+      '﴿ فِي بُيُوتٍ أَذِنَ اللَّهُ أَن تُرْفَعَ وَيُذْكَرَ فِيهَا اسْمُهُ يُسَبِّحُ لَهُ فِيهَا بِالْغُدُوِّ وَالْآصَالِ ﴾',
+    surahLabelAr: 'سورة النور · الآية ٣٦',
+    verseCodes: ['024036'],
+    reflectionAr: 'الغدوّ أول النهار، وأهله هم المعمّرون قلوبَهم بذكر الله وصلاته.',
+  },
+  {
+    id: 'talaq_2_3',
+    category: 'rizq_blessing',
+    categoryLabelAr: 'الرزق والبركة',
+    verse:
+      '﴿ وَمَن يَتَّقِ اللَّهَ يَجْعَل لَّهُ مَخْرَجًا ۝ وَيَرْزُقْهُ مِنْ حَيْثُ لَا يَحْتَسِبُ ۚ وَمَن يَتَوَكَّلْ عَلَى اللَّهِ فَهُوَ حَسْبُهُ ﴾',
+    surahLabelAr: 'سورة الطلاق · الآيتان ٢ – ٣',
+    verseCodes: ['065002', '065003'],
+    reflectionAr: 'استفتح سعيك بعد صلاة الضحى بالتقوى والتوكل، يفتح الله لك أبواب رزقه.',
+  },
+  {
+    id: 'dhariyat_58',
+    category: 'rizq_blessing',
+    categoryLabelAr: 'الرزق والبركة',
+    verse:
+      '﴿ إِنَّ اللَّهَ هُوَ الرَّزَّاقُ ذُو الْقُوَّةِ الْمَتِينُ ﴾',
+    surahLabelAr: 'سورة الذاريات · الآية ٥٨',
+    verseCodes: ['051058'],
+    reflectionAr: 'اطلب الرزق من الرزاق المتين بعد أن تؤدي صدقة مفاصلك بركعتي الضحى.',
+  },
+  {
+    id: 'shura_19',
+    category: 'rizq_blessing',
+    categoryLabelAr: 'الرزق والبركة',
+    verse:
+      '﴿ اللَّهُ لَطِيفٌ بِعِبَادِهِ يَرْزُقُ مَن يَشَاءُ ۖ وَهُوَ الْقَوِيُّ الْعَزِيزُ ﴾',
+    surahLabelAr: 'سورة الشورى · الآية ١٩',
+    verseCodes: ['042019'],
+    reflectionAr: 'لطف الله في رزقه يسبق سعيك حين توقن بعطائه من أول النهار.',
+  },
+];
+
+const DUHA_SHEIKH_ROTATION_KEY = 'mihrab_duha_sheikh_rotation_v1';
+const DUHA_VERSE_ROTATION_KEY = 'mihrab_duha_verse_rotation_v1';
+
+export function normalizeDuhaVerseVoiceMode(raw?: string): DuhaVerseVoiceMode {
+  if (raw === 'qatami' || raw === 'dosari' || raw === 'alafasy') {
+    return raw;
+  }
+  return 'rotate';
+}
+
+export function resolveDuhaReciterForPlayback(
+  mode: DuhaVerseVoiceMode = 'rotate',
+  advanceRotation: boolean = false
+): DuhaVerseReciterInfo {
+  const normalized = normalizeDuhaVerseVoiceMode(mode);
+  if (normalized !== 'rotate') {
+    return DUHA_VERSE_RECITERS.find((r) => r.id === normalized) || DUHA_VERSE_RECITERS[0];
+  }
+
+  let idx = 0;
+  if (typeof window !== 'undefined') {
+    try {
+      const saved = Number(localStorage.getItem(DUHA_SHEIKH_ROTATION_KEY));
+      if (Number.isFinite(saved) && saved >= 0) {
+        idx = Math.floor(saved) % DUHA_VERSE_RECITERS.length;
+      }
+      if (advanceRotation) {
+        localStorage.setItem(
+          DUHA_SHEIKH_ROTATION_KEY,
+          String((idx + 1) % DUHA_VERSE_RECITERS.length)
+        );
+      }
+    } catch {
+      idx = 0;
+    }
+  }
+  return DUHA_VERSE_RECITERS[idx] || DUHA_VERSE_RECITERS[0];
+}
+
+export function buildDuhaVerseAudioUrlSets(
+  verse: DuhaSunriseVerse,
+  reciterId: DuhaReciterId
+): string[][] {
+  const reciter =
+    DUHA_VERSE_RECITERS.find((r) => r.id === reciterId) || DUHA_VERSE_RECITERS[0];
+  return verse.verseCodes.map((code) => [
+    `https://everyayah.com/data/${reciter.everyayahFolder}/${code}.mp3`,
+  ]);
+}
+
+export function pickDuhaVerseForEvent(
+  eventKind: DuhaAlertKind,
+  advanceRotation: boolean = true
+): DuhaSunriseVerse {
+  const preferredCategory: DuhaVerseCategory =
+    eventKind === 'sunrise'
+      ? 'sunrise_tasbih'
+      : eventKind === 'duha_ishraq'
+        ? 'duha_light'
+        : 'rizq_blessing';
+
+  const pool = DUHA_SUNRISE_VERSES.filter((v) => v.category === preferredCategory);
+  const candidates = pool.length > 0 ? pool : DUHA_SUNRISE_VERSES;
+
+  let idx = 0;
+  if (typeof window !== 'undefined') {
+    try {
+      const key = `${DUHA_VERSE_ROTATION_KEY}_${eventKind}`;
+      const saved = Number(localStorage.getItem(key));
+      if (Number.isFinite(saved) && saved >= 0) {
+        idx = Math.floor(saved) % candidates.length;
+      }
+      if (advanceRotation) {
+        localStorage.setItem(key, String((idx + 1) % candidates.length));
+      }
+    } catch {
+      idx = 0;
+    }
+  }
+
+  return candidates[idx] || DUHA_SUNRISE_VERSES[0];
+}
+
+export function getNextDuhaVerse(currentVerseId?: string): DuhaSunriseVerse {
+  const currentIdx = DUHA_SUNRISE_VERSES.findIndex((v) => v.id === currentVerseId);
+  if (currentIdx === -1) return DUHA_SUNRISE_VERSES[0];
+  return DUHA_SUNRISE_VERSES[(currentIdx + 1) % DUHA_SUNRISE_VERSES.length];
 }

@@ -1894,10 +1894,28 @@ class AdhanPlayerManager {
 
   public selectPreAdhanVoice(voiceModeOrId: string = 'rotate'): PreAdhanVoiceProfile {
     if (voiceModeOrId === 'rotate') {
+      let currentIdx = this.preAdhanRotationIndex;
+      if (typeof window !== 'undefined') {
+        try {
+          const savedIdx = Number(localStorage.getItem('mihrab_pre_adhan_rotate_idx'));
+          if (Number.isInteger(savedIdx) && savedIdx >= 0) {
+            currentIdx = savedIdx;
+          }
+        } catch {
+          // Ignore storage read errors
+        }
+      }
       const profile =
-        PRE_ADHAN_SHEIKH_VOICES[this.preAdhanRotationIndex % PRE_ADHAN_SHEIKH_VOICES.length];
-      this.preAdhanRotationIndex =
-        (this.preAdhanRotationIndex + 1) % PRE_ADHAN_SHEIKH_VOICES.length;
+        PRE_ADHAN_SHEIKH_VOICES[currentIdx % PRE_ADHAN_SHEIKH_VOICES.length];
+      const nextIdx = (currentIdx + 1) % PRE_ADHAN_SHEIKH_VOICES.length;
+      this.preAdhanRotationIndex = nextIdx;
+      if (typeof window !== 'undefined') {
+        try {
+          localStorage.setItem('mihrab_pre_adhan_rotate_idx', String(nextIdx));
+        } catch {
+          // Ignore storage write errors
+        }
+      }
       return profile;
     }
     return (

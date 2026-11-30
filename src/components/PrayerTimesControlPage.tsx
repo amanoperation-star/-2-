@@ -47,6 +47,7 @@ interface PrayerTimesControlPageProps {
   onUpdateSettings: (newSettings: Partial<UserSettings>) => void;
   onNavigateHome?: () => void;
   embeddedInSettings?: boolean;
+  onOpenDuhaSection?: () => void;
 }
 
 export const PrayerTimesControlPage: React.FC<PrayerTimesControlPageProps> = ({
@@ -56,6 +57,7 @@ export const PrayerTimesControlPage: React.FC<PrayerTimesControlPageProps> = ({
   onUpdateSettings,
   onNavigateHome,
   embeddedInSettings = false,
+  onOpenDuhaSection,
 }) => {
   const [sheikhsRegistry, setSheikhsRegistry] = useState<AppSheikhsRegistry>(() => {
     syncAppSheikhsToWindow();
@@ -379,17 +381,13 @@ export const PrayerTimesControlPage: React.FC<PrayerTimesControlPageProps> = ({
               <span aria-hidden="true">🏠</span>
               <span>الرئيسية</span>
             </button>
-          ) : embeddedInSettings ? (
+          ) : embeddedInSettings && onOpenDuhaSection ? (
             <button
               type="button"
-              onClick={() =>
-                document
-                  .getElementById('duha-sunrise-section')
-                  ?.scrollIntoView({ behavior: 'smooth', block: 'start' })
-              }
-              className="min-h-[40px] px-3.5 py-2 rounded-xl bg-[#0A2B20] hover:bg-[#0D382A] border border-[#CFA632]/45 text-[#F6D884] text-xs font-bold transition-all shrink-0"
+              onClick={onOpenDuhaSection}
+              className="min-h-[44px] px-3.5 py-2 rounded-xl bg-[#0A2B20] hover:bg-[#0D382A] border border-[#CFA632]/45 text-[#F6D884] text-xs font-bold transition-all shrink-0"
             >
-              قسم الضحى والشروق ↓
+              فتح قسم الضحى والشروق ←
             </button>
           ) : null}
         </div>

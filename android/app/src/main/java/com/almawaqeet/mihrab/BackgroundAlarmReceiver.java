@@ -740,12 +740,48 @@ public class BackgroundAlarmReceiver extends BroadcastReceiver {
     }
 
     private static final SalawatPreset[] PRE_ADHAN_PRESETS = new SalawatPreset[] {
-        new SalawatPreset("mishary", "الشيخ مشاري راشد العفاسي", "", "/audio/prayer-alert-mishary.mp3"),
-        new SalawatPreset("dosari", "الشيخ ياسر الدوسري", "", "/audio/prayer-alert-dosari.mp3"),
-        new SalawatPreset("muaiqly", "الشيخ ماهر المعيقلي", "", "/audio/prayer-alert-muaiqly.mp3"),
-        new SalawatPreset("minshawi", "الشيخ محمد صديق المنشاوي", "", "/audio/prayer-alert-minshawi.mp3"),
-        new SalawatPreset("abdulbasit", "الشيخ عبد الباسط عبد الصمد", "", "/audio/prayer-alert-abdulbasit.mp3"),
-        new SalawatPreset("qatami", "الشيخ ناصر القطامي", "", "/audio/prayer-alert-qatami.mp3"),
+        new SalawatPreset(
+            "mishary",
+            "الشيخ مشاري راشد العفاسي",
+            "",
+            "/audio/prayer-alert-mishary.mp3",
+            new String[] { "https://everyayah.com/data/Alafasy_128kbps/002238.mp3" }
+        ),
+        new SalawatPreset(
+            "dosari",
+            "الشيخ ياسر الدوسري",
+            "",
+            "/audio/prayer-alert-dosari.mp3",
+            new String[] { "https://everyayah.com/data/Yasser_Ad-Dussary_128kbps/002238.mp3" }
+        ),
+        new SalawatPreset(
+            "muaiqly",
+            "الشيخ ماهر المعيقلي",
+            "",
+            "/audio/prayer-alert-muaiqly.mp3",
+            new String[] { "https://everyayah.com/data/MaherAlMuaiqly128kbps/002238.mp3" }
+        ),
+        new SalawatPreset(
+            "minshawi",
+            "الشيخ محمد صديق المنشاوي",
+            "",
+            "/audio/prayer-alert-minshawi.mp3",
+            new String[] { "https://everyayah.com/data/Minshawy_Murattal_128kbps/002238.mp3" }
+        ),
+        new SalawatPreset(
+            "abdulbasit",
+            "الشيخ عبد الباسط عبد الصمد",
+            "",
+            "/audio/prayer-alert-abdulbasit.mp3",
+            new String[] { "https://everyayah.com/data/Abdul_Basit_Murattal_192kbps/002238.mp3" }
+        ),
+        new SalawatPreset(
+            "qatami",
+            "الشيخ ناصر القطامي",
+            "",
+            "/audio/prayer-alert-qatami.mp3",
+            new String[] { "https://everyayah.com/data/Nasser_Alqatami_128kbps/002238.mp3" }
+        ),
     };
 
     private static final SalawatPreset[] IQAMA_PRESETS = new SalawatPreset[] {
@@ -863,6 +899,7 @@ public class BackgroundAlarmReceiver extends BroadcastReceiver {
         serviceIntent.putExtra("city_name", cityNameAr);
         serviceIntent.putExtra("sheikh_name", preset.sheikhNameAr);
         serviceIntent.putExtra("asset_path", preset.assetPath);
+        serviceIntent.putExtra("remote_urls", preset.remoteUrls);
         serviceIntent.putExtra("fallback_asset_path", "/audio/prayer-alert-mishary.mp3");
         serviceIntent.putExtra("volume", volume);
 

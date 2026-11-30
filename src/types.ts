@@ -183,6 +183,7 @@ export interface UserSettings {
   duhaReminderEnabled?: boolean;
   duhaReminderTiming?: 'ishraq' | 'peak' | 'both';
   duhaReminderSoundEnabled?: boolean;
+  duhaVerseVoiceMode?: DuhaVerseVoiceMode;
   // أسماء الله الحسنى المجدولة مع نافذة الشاشة
   asmaAllahEnabled?: boolean;
   asmaAllahScheduleMode?: AsmaAllahScheduleMode;
@@ -192,6 +193,7 @@ export interface UserSettings {
   asmaAllahRespectQuietHours?: boolean;
 }
 
+export type DuhaVerseVoiceMode = 'rotate' | 'qatami' | 'dosari' | 'alafasy';
 export type AsmaAllahVoiceMode = 'radio_tv' | 'calm_sheikh' | 'rotate';
 export type AsmaAllahScheduleMode = 'daily' | 'interval';
 

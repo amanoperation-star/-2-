@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { ShieldAlert, X } from 'lucide-react';
+import { ShieldAlert } from 'lucide-react';
 import { Navbar } from './components/Navbar';
 import { PrayerTimesCard } from './components/PrayerTimesCard';
 import { PrayerTracker } from './components/PrayerTracker';
@@ -8,7 +8,9 @@ import { AdhkarSection } from './components/AdhkarSection';
 import { QuranSection } from './components/QuranSection';
 import { AiAssistant } from './components/AiAssistant';
 import { CommuteWirdSection } from './components/CommuteWirdSection';
-import { FamilyHomeSection } from './components/FamilyHomeSection';
+import { FastingSection } from './components/FastingSection';
+import { DuhaSunriseSection } from './components/DuhaSunriseSection';
+import { DuhaSunriseAlertBanner, DuhaSunriseAlertState } from './components/DuhaSunriseAlertBanner';
 import { SettingsModal, SettingsTabId } from './components/SettingsModal';
 import { BackgroundPickerModal } from './components/BackgroundPickerModal';
 import { PeriodicReminderPopup, pickRandomReminder } from './components/PeriodicReminderPopup';
@@ -24,6 +26,7 @@ import { PostPrayerTasbihModal } from './components/PostPrayerTasbihModal';
 import { ScheduledAdhkarModal, ScheduledAdhkarModalState } from './components/ScheduledAdhkarModal';
 import { LastThirdNightModal } from './components/LastThirdNightModal';
 import { AsmaAllahModal } from './components/AsmaAllahModal';
+import { AsmaAllahSection } from './components/AsmaAllahSection';
 import {
   clearSchedulerFiredPrefix,
   createPrecisionClockTicker,
@@ -133,7 +136,26 @@ import {
   calculateNightThirds,
   calculatePrayerTimes,
 } from './utils/prayerCalculator';
-import { calculateDuhaSchedule, formatTime12Ar } from './utils/duhaSunriseData';
+import {
+  detectCurrentGpsLocation,
+  GPS_AUTO_LOCATION_STORAGE_KEY,
+  GPS_CUSTOM_LOCATION_ID,
+  loadInitialLocation,
+  loadSavedCustomGpsLocation,
+  saveCustomGpsLocation,
+} from './utils/gpsLocation';
+import {
+  DuhaAlertKind,
+  DuhaSunriseVerse,
+  DuhaVerseReciterInfo,
+  buildDuhaVerseAudioUrlSets,
+  calculateDuhaSchedule,
+  formatTime12Ar,
+  getNextDuhaVerse,
+  normalizeDuhaVerseVoiceMode,
+  pickDuhaVerseForEvent,
+  resolveDuhaReciterForPlayback,
+} from './utils/duhaSunriseData';
 import {
   QIYAM_RECITERS,
   buildQiyamVerseAudioUrlSets,
@@ -207,11 +229,11 @@ function ensureDefaultMainPageStartup(): void {
 export default function App() {
   ensureDefaultMainPageStartup();
 
-  const [activeTab, setActiveTab] = useState<'times' | 'tracker' | 'qibla' | 'adhkar' | 'quran' | 'ai' | 'companion' | 'commute' | 'family'>(() => {
+  const [activeTab, setActiveTab] = useState<'times' | 'tracker' | 'qibla' | 'adhkar' | 'adhkar_schedule' | 'quran' | 'asma' | 'fasting' | 'duha' | 'ai' | 'companion' | 'commute'>(() => {
     if (typeof window === 'undefined') return 'times';
     const params = new URLSearchParams(window.location.search);
     const tab = params.get('tab');
-    const valid = ['times', 'tracker', 'qibla', 'adhkar', 'quran', 'ai', 'companion', 'commute', 'family'];
+    const valid = ['times', 'tracker', 'qibla', 'adhkar', 'adhkar_schedule', 'quran', 'asma', 'fasting', 'duha', 'ai', 'companion', 'commute'];
     if (tab && valid.includes(tab)) {
       return tab as any;
     }
@@ -221,23 +243,19 @@ export default function App() {
     if (typeof window === 'undefined') return true;
     const params = new URLSearchParams(window.location.search);
     const tab = params.get('tab');
-    const valid = ['times', 'tracker', 'qibla', 'adhkar', 'quran', 'ai', 'companion', 'commute', 'family'];
+    const valid = ['times', 'tracker', 'qibla', 'adhkar', 'adhkar_schedule', 'quran', 'asma', 'fasting', 'duha', 'ai', 'companion', 'commute'];
     if (tab && valid.includes(tab)) {
       return false;
     }
     return true;
   });
-  const [currentLocation, setCurrentLocation] = useState<CityLocation>(() => {
-    if (typeof window === 'undefined') return CITIES[0];
-    const savedCityId = localStorage.getItem('mihrab_city_id');
-    return (savedCityId && CITIES.find((c) => c.id === savedCityId)) || CITIES[0];
-  });
+  const [currentLocation, setCurrentLocation] = useState<CityLocation>(() => loadInitialLocation(CITIES));
   const [settings, setSettings] = useState<UserSettings>({
     cityId: (() => {
       if (typeof window === 'undefined') return 'cairo';
-      const saved = localStorage.getItem('mihrab_city_id');
-      return saved && CITIES.some((c) => c.id === saved) ? saved : 'cairo';
+      return loadInitialLocation(CITIES).id;
     })(),
+    customLocation: loadSavedCustomGpsLocation() || undefined,
     calculationMethod: (() => {
       if (typeof window === 'undefined') return 'egypt';
       const saved = localStorage.getItem('mihrab_calculation_method');
@@ -288,7 +306,8 @@ export default function App() {
         ? localStorage.getItem('mihrab_notifications_enabled') === 'true'
         : true,
     theme: loadSavedTheme(),
-    autoLocation: false,
+    autoLocation:
+      typeof window !== 'undefined' && localStorage.getItem(GPS_AUTO_LOCATION_STORAGE_KEY) === 'true',
     activeBackgroundId: 'makkah_day',
     autoDayNightBackground: true, // Default to true: day mosque for daytime, night mosque for night!
     backgroundOpacity: 65,
@@ -666,6 +685,12 @@ export default function App() {
       typeof window !== 'undefined' && localStorage.getItem('mihrab_duha_reminder_sound') !== null
         ? localStorage.getItem('mihrab_duha_reminder_sound') === 'true'
         : true,
+    duhaVerseVoiceMode: (() => {
+      if (typeof window === 'undefined') return 'rotate';
+      return normalizeDuhaVerseVoiceMode(
+        localStorage.getItem('mihrab_duha_verse_voice') || undefined
+      );
+    })(),
     asmaAllahEnabled:
       typeof window !== 'undefined' && localStorage.getItem('asma_allah_enabled') !== null
         ? localStorage.getItem('asma_allah_enabled') === 'true'
@@ -874,10 +899,21 @@ export default function App() {
     isOpen: false,
     autoPlayOnOpen: false,
   });
-  const [duhaSunriseBanner, setDuhaSunriseBanner] = useState<{
-    title: string;
-    subtitle: string;
-  } | null>(null);
+  const [duhaSunriseBanner, setDuhaSunriseBanner] = useState<DuhaSunriseAlertState | null>(null);
+  const duhaSunriseBannerRef = React.useRef<DuhaSunriseAlertState | null>(null);
+  duhaSunriseBannerRef.current = duhaSunriseBanner;
+  const duhaPlayNonceRef = React.useRef<number>(0);
+  const duhaContinuousRef = React.useRef<boolean>(false);
+  const duhaBannerOpenRef = React.useRef<boolean>(false);
+  const settingsRef = React.useRef(settings);
+  settingsRef.current = settings;
+  const playDuhaVerseAudioRef = React.useRef<
+    (verse: DuhaSunriseVerse, reciter: DuhaVerseReciterInfo, continuous?: boolean) => void
+  >(() => {});
+
+  useEffect(() => {
+    duhaBannerOpenRef.current = Boolean(duhaSunriseBanner);
+  }, [duhaSunriseBanner]);
 
   const openAsmaAllahModal = useCallback(
     (options?: {
@@ -1032,6 +1068,107 @@ export default function App() {
     triggerScheduledAdhkarPopup,
   ]);
 
+  const stopDuhaVerseAudio = useCallback(() => {
+    duhaPlayNonceRef.current += 1;
+    duhaContinuousRef.current = false;
+    adhanPlayer.stopQiyamRecitation();
+  }, []);
+
+  const playDuhaVerseAudio = useCallback(
+    (
+      verse: DuhaSunriseVerse,
+      reciter: DuhaVerseReciterInfo,
+      continuous: boolean = true
+    ) => {
+      const nonce = ++duhaPlayNonceRef.current;
+      duhaContinuousRef.current = continuous;
+      const currentSettings = settingsRef.current;
+      const normalizedVolume =
+        currentSettings.volume <= 1
+          ? currentSettings.volume
+          : Math.max(0.25, Math.min(1, (currentSettings.volume ?? 80) / 100));
+      const urlSets = buildDuhaVerseAudioUrlSets(verse, reciter.id);
+      void adhanPlayer.playQiyamRecitation(
+        urlSets,
+        normalizedVolume,
+        () => {
+          if (
+            duhaPlayNonceRef.current !== nonce ||
+            !duhaContinuousRef.current ||
+            !duhaBannerOpenRef.current
+          ) {
+            return;
+          }
+          const nextVerse = getNextDuhaVerse(verse.id);
+          const nextReciter = resolveDuhaReciterForPlayback(
+            normalizeDuhaVerseVoiceMode(settingsRef.current.duhaVerseVoiceMode),
+            true
+          );
+          setDuhaSunriseBanner((prev) =>
+            prev ? { ...prev, verse: nextVerse, reciter: nextReciter } : null
+          );
+          playDuhaVerseAudioRef.current(nextVerse, nextReciter, true);
+        },
+        verse.verse
+      );
+    },
+    []
+  );
+  playDuhaVerseAudioRef.current = playDuhaVerseAudio;
+
+  const triggerDuhaAlertWithVerses = useCallback(
+    (kind: DuhaAlertKind, options?: { isPreview?: boolean }) => {
+      const now = new Date();
+      const schedule = calculateDuhaSchedule(prayerTimes.sunrise, prayerTimes.dhuhr, now);
+      const verse = pickDuhaVerseForEvent(kind, true);
+      const reciter = resolveDuhaReciterForPlayback(
+        normalizeDuhaVerseVoiceMode(settings.duhaVerseVoiceMode),
+        true
+      );
+
+      let title = 'حان الآن وقت صلاة الإشراق والضحى ✨';
+      let subtitle = `ابدأ بركعتي الإشراق · ينتهي وقت الضحى الساعة ${formatTime12Ar(schedule.duhaEndStr)}`;
+      if (kind === 'sunrise') {
+        title = 'حان الآن وقت شروق الشمس ☀️';
+        subtitle = `تُفتح نافذة صلاة الإشراق والضحى الساعة ${formatTime12Ar(schedule.ishraqStartStr)}`;
+      } else if (kind === 'duha_peak') {
+        title = 'أفضل وقت لصلاة الضحى الآن ☀️';
+        subtitle = `صلاة الأوّابين حين ترمض الفصال · متاحة حتى ${formatTime12Ar(schedule.duhaEndStr)}`;
+      }
+
+      duhaBannerOpenRef.current = true;
+      setDuhaSunriseBanner({
+        kind,
+        title,
+        subtitle,
+        verse,
+        reciter,
+      });
+
+      if (options?.isPreview) {
+        void adhanPlayer.unlockAudio();
+      }
+      if (settings.duhaReminderSoundEnabled !== false && !settings.meetingModeEnabled) {
+        playDuhaVerseAudio(verse, reciter, true);
+      }
+      if (!options?.isPreview && settings.notificationsEnabled) {
+        backgroundService.sendPrayerNotification(
+          title,
+          `${subtitle} — ${verse.verse} (${verse.surahLabelAr})`
+        );
+      }
+    },
+    [
+      prayerTimes.sunrise,
+      prayerTimes.dhuhr,
+      settings.duhaVerseVoiceMode,
+      settings.duhaReminderSoundEnabled,
+      settings.meetingModeEnabled,
+      settings.notificationsEnabled,
+      playDuhaVerseAudio,
+    ]
+  );
+
   // Scheduled Sunrise & Duha Prayer Reminders using precision ticker + catch-up window
   useEffect(() => {
     if (!settings.sunriseReminderEnabled && !settings.duhaReminderEnabled) return;
@@ -1042,9 +1179,9 @@ export default function App() {
       const dateKey = toSchedulerDateKey(now);
       const schedule = calculateDuhaSchedule(prayerTimes.sunrise, prayerTimes.dhuhr, now);
 
-      const triggerAlert = (id: string, targetHHmm: string, title: string, subtitle: string) => {
+      const triggerAlert = (kind: DuhaAlertKind, targetHHmm: string) => {
         const targetEpoch = parsePrayerTimeEpoch(now, targetHHmm, 0);
-        const trigKey = `${dateKey}|duha_sunrise|${id}|${targetHHmm}`;
+        const trigKey = `${dateKey}|duha_sunrise|${kind}|${targetHHmm}`;
         if (
           targetEpoch === null ||
           hasSchedulerFired(trigKey) ||
@@ -1053,42 +1190,20 @@ export default function App() {
           return;
         }
         markSchedulerFired(trigKey);
-
-        if (settings.duhaReminderSoundEnabled !== false && !settings.meetingModeEnabled) {
-          adhanPlayer.playChime();
-        }
-        if (settings.notificationsEnabled) {
-          backgroundService.sendPrayerNotification(title, subtitle);
-        }
-        setDuhaSunriseBanner({ title, subtitle });
+        triggerDuhaAlertWithVerses(kind, { isPreview: false });
       };
 
       if (settings.sunriseReminderEnabled) {
-        triggerAlert(
-          'sunrise',
-          schedule.sunriseStr,
-          'حان الآن وقت شروق الشمس ☀️',
-          `تُفتح نافذة صلاة الإشراق والضحى الساعة ${formatTime12Ar(schedule.ishraqStartStr)}`
-        );
+        triggerAlert('sunrise', schedule.sunriseStr);
       }
 
       if (settings.duhaReminderEnabled) {
         const timing = settings.duhaReminderTiming || 'ishraq';
         if (timing === 'ishraq' || timing === 'both') {
-          triggerAlert(
-            'duha_ishraq',
-            schedule.ishraqStartStr,
-            'حان الآن وقت صلاة الإشراق والضحى ✨',
-            `ابدأ بركعتي الإشراق (ينتهي وقت الضحى الساعة ${formatTime12Ar(schedule.duhaEndStr)})`
-          );
+          triggerAlert('duha_ishraq', schedule.ishraqStartStr);
         }
         if (timing === 'peak' || timing === 'both') {
-          triggerAlert(
-            'duha_peak',
-            schedule.bestDuhaStr,
-            'أفضل وقت لصلاة الضحى الآن ☀️',
-            `صلاة الأوّابين حين ترمض الفصال — متاحة حتى ${formatTime12Ar(schedule.duhaEndStr)}`
-          );
+          triggerAlert('duha_peak', schedule.bestDuhaStr);
         }
       }
     };
@@ -1100,9 +1215,7 @@ export default function App() {
     settings.sunriseReminderEnabled,
     settings.duhaReminderEnabled,
     settings.duhaReminderTiming,
-    settings.duhaReminderSoundEnabled,
-    settings.meetingModeEnabled,
-    settings.notificationsEnabled,
+    triggerDuhaAlertWithVerses,
   ]);
 
   useEffect(() => {
@@ -1267,7 +1380,6 @@ export default function App() {
     }
   }, []);
 
-  const familyBackHandlerRef = React.useRef<(() => boolean) | null>(null);
   const pendingTimesSimulationEventRef = React.useRef<string | null>(null);
 
   const getNextPrayerInfo = useCallback((times: PrayerTimeData): { key: PrayerName; nameAr: string } => {
@@ -1402,9 +1514,6 @@ export default function App() {
         adhanPlayer.stopAsmaAllah();
       }
       setAsmaModalState((prev) => ({ ...prev, isOpen: false }));
-      return true;
-    }
-    if (activeTab === 'family' && familyBackHandlerRef.current?.()) {
       return true;
     }
     if (isSettingsOpen) {
@@ -2832,6 +2941,12 @@ export default function App() {
       if (typeof newSettings.cityId === 'string' && newSettings.cityId) {
         localStorage.setItem('mihrab_city_id', newSettings.cityId);
       }
+      if ('customLocation' in newSettings || typeof newSettings.autoLocation === 'boolean') {
+        saveCustomGpsLocation(
+          updated.customLocation ?? null,
+          Boolean(updated.autoLocation)
+        );
+      }
       if (newSettings.calculationMethod) {
         localStorage.setItem('mihrab_calculation_method', newSettings.calculationMethod);
       }
@@ -3199,6 +3314,11 @@ export default function App() {
           String(newSettings.duhaReminderSoundEnabled)
         );
       }
+      if (newSettings.duhaVerseVoiceMode) {
+        const normalizedDuhaVoice = normalizeDuhaVerseVoiceMode(newSettings.duhaVerseVoiceMode);
+        updated.duhaVerseVoiceMode = normalizedDuhaVoice;
+        localStorage.setItem('mihrab_duha_verse_voice', normalizedDuhaVoice);
+      }
       const asmaScheduleChanged =
         (typeof newSettings.asmaAllahEnabled === 'boolean' &&
           newSettings.asmaAllahEnabled !== settings.asmaAllahEnabled) ||
@@ -3255,8 +3375,43 @@ export default function App() {
 
   const handleSelectCity = (city: CityLocation) => {
     setCurrentLocation(city);
-    handleUpdateSettings({ cityId: city.id });
+    if (city.id === GPS_CUSTOM_LOCATION_ID) {
+      saveCustomGpsLocation(city, true);
+      handleUpdateSettings({ cityId: city.id, customLocation: city, autoLocation: true });
+    } else {
+      saveCustomGpsLocation(null, false);
+      handleUpdateSettings({ cityId: city.id, customLocation: undefined, autoLocation: false });
+    }
   };
+
+  const handleDetectGpsLocation = useCallback(async () => {
+    try {
+      const result = await detectCurrentGpsLocation();
+      setCurrentLocation(result.location);
+      saveCustomGpsLocation(result.isCustomCoordinates ? result.location : null, true);
+      handleUpdateSettings({
+        cityId: result.location.id,
+        customLocation: result.isCustomCoordinates ? result.location : undefined,
+        autoLocation: true,
+        calculationMethod: result.suggestedMethod,
+      });
+      return {
+        ok: true,
+        message: result.messageAr,
+        suggestedMethod: result.suggestedMethod,
+        location: result.location,
+      };
+    } catch (error) {
+      const message =
+        error instanceof Error && error.message
+          ? error.message
+          : 'تعذّر تحديد الموقع عبر GPS حالياً — يمكنك اختيار المدينة يدوياً.';
+      return {
+        ok: false,
+        message,
+      };
+    }
+  }, []);
 
   // Automatically determine if current time is daytime or nighttime
   const isDaytime = isCurrentTimeDay(prayerTimes);
@@ -3669,29 +3824,45 @@ export default function App() {
               }
               isGlobalFullScreenAdhanOpen={fullScreenAdhanState.isOpen}
               onOpenLastThirdModal={() => setIsLastThirdModalOpen(true)}
+              onDetectGpsLocation={handleDetectGpsLocation}
             />
           )}
 
           {duhaSunriseBanner && (
-            <div
-              dir="rtl"
-              className="mb-6 rounded-3xl border-2 border-[#D4AF37]/80 bg-gradient-to-r from-[#08261C] via-[#061D15] to-[#04130E] p-4 sm:p-5 shadow-[0_12px_36px_rgba(0,0,0,0.5)] flex items-center justify-between gap-4 text-right"
-            >
-              <div className="space-y-0.5 min-w-0">
-                <h4 className="font-bold text-base sm:text-lg font-amiri text-[#F6D884]">
-                  {duhaSunriseBanner.title}
-                </h4>
-                <p className="text-xs text-slate-200">{duhaSunriseBanner.subtitle}</p>
-              </div>
-              <button
-                type="button"
-                onClick={() => setDuhaSunriseBanner(null)}
-                aria-label="إغلاق تنبيه الشروق والضحى"
-                className="min-w-[44px] min-h-[44px] rounded-xl bg-[#031713] border border-[#D4AF37]/40 text-slate-200 hover:text-[#F6D884] flex items-center justify-center shrink-0"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
+            <DuhaSunriseAlertBanner
+              alert={duhaSunriseBanner}
+              onPlayVerse={(v, r) => playDuhaVerseAudio(v, r, true)}
+              onStopVerse={stopDuhaVerseAudio}
+              onNextVerse={() => {
+                const current = duhaSunriseBannerRef.current;
+                if (!current) return;
+                const nextVerse = getNextDuhaVerse(current.verse.id);
+                const nextReciter = resolveDuhaReciterForPlayback(
+                  normalizeDuhaVerseVoiceMode(settings.duhaVerseVoiceMode),
+                  true
+                );
+                const wasPlaying =
+                  duhaContinuousRef.current ||
+                  (adhanPlayer.getActiveType() === 'qiyam_verse' &&
+                    (adhanPlayer.getState() === 'playing' ||
+                      adhanPlayer.getState() === 'loading'));
+                setDuhaSunriseBanner((prev) =>
+                  prev ? { ...prev, verse: nextVerse, reciter: nextReciter } : null
+                );
+                if (wasPlaying) {
+                  playDuhaVerseAudio(nextVerse, nextReciter, true);
+                }
+              }}
+              onOpenDuhaSection={() => {
+                setActiveTab('duha');
+                window.scrollTo({ top: 0, behavior: 'smooth' });
+              }}
+              onClose={() => {
+                duhaBannerOpenRef.current = false;
+                stopDuhaVerseAudio();
+                setDuhaSunriseBanner(null);
+              }}
+            />
           )}
 
           {activeTab === 'tracker' && (
@@ -3702,20 +3873,46 @@ export default function App() {
           )}
 
           {activeTab === 'qibla' && (
-            <QiblaCompass currentLocation={currentLocation} />
+            <QiblaCompass
+              currentLocation={currentLocation}
+              onDetectGpsLocation={handleDetectGpsLocation}
+            />
           )}
 
-          {activeTab === 'adhkar' && (
+          {(activeTab === 'adhkar' || activeTab === 'adhkar_schedule') && (
             <AdhkarSection
               settings={settings}
               onUpdateSettings={handleUpdateSettings}
               onNavigateHome={() => setActiveTab('times')}
-              onOpenAdhkarSettings={() => openSettingsOnTab('adhkar')}
+              prayerTimes={prayerTimes}
+              openSchedulePanel={activeTab === 'adhkar_schedule'}
+              onOpenScheduledAdhkarModal={(period) => {
+                const targetTime =
+                  period === 'morning'
+                    ? settings.morningAdhkarTime || '06:00'
+                    : settings.eveningAdhkarTime || '17:00';
+                triggerScheduledAdhkarPopup(period, targetTime, { isPreview: true });
+              }}
             />
           )}
 
           {activeTab === 'quran' && (
             <QuranSection />
+          )}
+
+          {activeTab === 'asma' && (
+            <AsmaAllahSection
+              settings={settings}
+              onUpdateSettings={handleUpdateSettings}
+              onOpenAsmaAllahModal={(opts) => {
+                openAsmaAllahModal({
+                  autoPlay: opts?.autoPlay ?? true,
+                  voiceMode: opts?.voiceMode,
+                });
+              }}
+              scheduleSummaryAr={asmaScheduleSummaryAr}
+              onNavigateHome={() => setActiveTab('times')}
+            />
           )}
 
           {activeTab === 'ai' && (
@@ -3738,13 +3935,25 @@ export default function App() {
             <CommuteWirdSection />
           )}
 
-          {activeTab === 'family' && (
-            <FamilyHomeSection
+          {activeTab === 'fasting' && (
+            <FastingSection
               prayerTimes={prayerTimes}
-              currentLocation={currentLocation}
               settings={settings}
-              onRegisterBackHandler={(fn) => {
-                familyBackHandlerRef.current = fn;
+              onUpdateSettings={handleUpdateSettings}
+              onNavigateHome={() => setActiveTab('times')}
+            />
+          )}
+
+          {activeTab === 'duha' && (
+            <DuhaSunriseSection
+              sunriseTime={prayerTimes.sunrise}
+              dhuhrTime={prayerTimes.dhuhr}
+              settings={settings}
+              onUpdateSettings={handleUpdateSettings}
+              onNavigateHome={() => setActiveTab('times')}
+              onPreviewDuhaAlert={(kind) => {
+                triggerDuhaAlertWithVerses(kind, { isPreview: true });
+                window.scrollTo({ top: 0, behavior: 'smooth' });
               }}
             />
           )}
@@ -3796,11 +4005,14 @@ export default function App() {
                 : settings.eveningAdhkarTime || '17:00';
             triggerScheduledAdhkarPopup(period, targetTime, { isPreview: true });
           }}
-          onOpenAsmaAllahModal={(opts) => {
-            openAsmaAllahModal({
-              autoPlay: opts?.autoPlay ?? true,
-              voiceMode: opts?.voiceMode,
-            });
+          onDetectGpsLocation={handleDetectGpsLocation}
+          onOpenDuhaSection={() => {
+            setActiveTab('duha');
+            window.scrollTo({ top: 0, behavior: 'smooth' });
+          }}
+          onPreviewDuhaAlert={(kind) => {
+            triggerDuhaAlertWithVerses(kind, { isPreview: true });
+            window.scrollTo({ top: 0, behavior: 'smooth' });
           }}
         />
 

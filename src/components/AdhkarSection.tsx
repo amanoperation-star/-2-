@@ -14,9 +14,13 @@ import {
   Settings,
   Sunrise,
   Moon,
+  RotateCcw,
+  ChevronDown,
+  ChevronUp,
+  Clock,
 } from 'lucide-react';
 import { DAILY_ADHIKAR } from '../utils/islamicData';
-import { DhikrItem, UserSettings } from '../types';
+import { DhikrItem, PrayerTimeData, UserSettings } from '../types';
 import {
   adhanPlayer,
   getAdhkarSourcesForPeriod,
@@ -39,21 +43,68 @@ interface AdhkarSectionProps {
   settings?: UserSettings;
   onUpdateSettings?: (newSettings: Partial<UserSettings>) => void;
   onNavigateHome?: () => void;
-  onOpenAdhkarSettings?: () => void;
+  prayerTimes?: PrayerTimeData;
+  openSchedulePanel?: boolean;
+  onOpenScheduledAdhkarModal?: (period: 'morning' | 'evening') => void;
 }
+
+const shiftTime24 = (
+  baseTimeStr: string | undefined,
+  offsetMinutes: number,
+  fallback: string
+): string => {
+  if (!baseTimeStr || !baseTimeStr.includes(':')) return fallback;
+  const [hRaw, mRaw] = baseTimeStr.split(':').map(Number);
+  if (Number.isNaN(hRaw) || Number.isNaN(mRaw)) return fallback;
+  const total = (((hRaw * 60 + mRaw + offsetMinutes) % (24 * 60)) + 24 * 60) % (24 * 60);
+  const nh = Math.floor(total / 60);
+  const nm = total % 60;
+  return `${String(nh).padStart(2, '0')}:${String(nm).padStart(2, '0')}`;
+};
+
+const formatTime12Ar = (timeStr?: string): string => {
+  if (!timeStr || !timeStr.includes(':')) return '--:--';
+  const [hRaw, mRaw] = timeStr.split(':').map(Number);
+  if (Number.isNaN(hRaw) || Number.isNaN(mRaw)) return '--:--';
+  const suffix = hRaw >= 12 ? 'م' : 'ص';
+  const h12 = hRaw % 12 === 0 ? 12 : hRaw % 12;
+  return `${h12.toString().padStart(2, '0')}:${mRaw.toString().padStart(2, '0')} ${suffix}`;
+};
 
 export const AdhkarSection: React.FC<AdhkarSectionProps> = ({
   settings,
   onUpdateSettings,
   onNavigateHome,
-  onOpenAdhkarSettings,
+  prayerTimes,
+  openSchedulePanel = false,
+  onOpenScheduledAdhkarModal,
 }) => {
   const [adhkarList] = useState<DhikrItem[]>(() =>
     DAILY_ADHIKAR.filter((item) => item.category !== 'after_prayer')
   );
   const [counts, setCounts] = useState<Record<string, number>>({});
   const [activeTabMode, setActiveTabMode] = useState<'daily' | 'hisn'>('daily');
-  const [activeCategory, setActiveCategory] = useState<'all' | 'morning' | 'evening'>('morning');
+  const [activeCategory, setActiveCategory] = useState<'all' | 'morning' | 'evening'>(() =>
+    new Date().getHours() >= 15 ? 'evening' : 'morning'
+  );
+  const [isSchedulePanelOpen, setIsSchedulePanelOpen] = useState<boolean>(openSchedulePanel);
+  const [morningAdhkarEnabled, setMorningAdhkarEnabled] = useState<boolean>(
+    settings?.morningAdhkarEnabled ?? true
+  );
+  const [eveningAdhkarEnabled, setEveningAdhkarEnabled] = useState<boolean>(
+    settings?.eveningAdhkarEnabled ?? true
+  );
+  const [morningTime, setMorningTime] = useState<string>(settings?.morningAdhkarTime || '06:00');
+  const [eveningTime, setEveningTime] = useState<string>(settings?.eveningAdhkarTime || '17:00');
+  const [adhkarAutoPlayAudio, setAdhkarAutoPlayAudio] = useState<boolean>(
+    settings?.adhkarAutoPlayAudio ?? true
+  );
+  const [galleryPeriodTab, setGalleryPeriodTab] = useState<'morning' | 'evening'>(() =>
+    new Date().getHours() >= 15 ? 'evening' : 'morning'
+  );
+  const [previewingSchedulePeriod, setPreviewingSchedulePeriod] = useState<
+    'morning' | 'evening' | null
+  >(null);
   const [selectedMorningReciter, setSelectedMorningReciter] = useState<string>(() =>
     resolveValidAdhkarReciterForPeriod(
       settings?.morningAdhkarReciter || settings?.adhkarReciter,
@@ -88,6 +139,7 @@ export const AdhkarSection: React.FC<AdhkarSectionProps> = ({
     'jumuah_salawat'
   );
   const [salawatSummary, setSalawatSummary] = useState(() => loadJumuahSalawatProgress());
+  const schedulePanelRef = useRef<HTMLDivElement | null>(null);
 
   const sequentialStateRef = useRef({
     active: false,
@@ -136,6 +188,7 @@ export const AdhkarSection: React.FC<AdhkarSectionProps> = ({
         setPlayerState(st);
         setActiveAudioType(type);
         if (st === 'idle') {
+          setPreviewingSchedulePeriod(null);
           if (!sequentialStateRef.current.active) {
             setCurrentlyPlayingDhikrId(null);
             setPlayingSheikhName(null);
@@ -163,6 +216,27 @@ export const AdhkarSection: React.FC<AdhkarSectionProps> = ({
     });
     return () => unsub();
   }, []);
+
+  useEffect(() => {
+    if (openSchedulePanel) {
+      setActiveTabMode('daily');
+      setIsSchedulePanelOpen(true);
+    }
+  }, [openSchedulePanel]);
+
+  useEffect(() => {
+    setMorningAdhkarEnabled(settings?.morningAdhkarEnabled ?? true);
+    setEveningAdhkarEnabled(settings?.eveningAdhkarEnabled ?? true);
+    setMorningTime(settings?.morningAdhkarTime || '06:00');
+    setEveningTime(settings?.eveningAdhkarTime || '17:00');
+    setAdhkarAutoPlayAudio(settings?.adhkarAutoPlayAudio ?? true);
+  }, [
+    settings?.morningAdhkarEnabled,
+    settings?.eveningAdhkarEnabled,
+    settings?.morningAdhkarTime,
+    settings?.eveningAdhkarTime,
+    settings?.adhkarAutoPlayAudio,
+  ]);
 
   useEffect(() => {
     setSelectedMorningReciter(
@@ -389,6 +463,96 @@ export const AdhkarSection: React.FC<AdhkarSectionProps> = ({
     }
   };
 
+  const morningPresets = [
+    {
+      id: 'after_fajr',
+      label: 'بعد الفجر بـ ١٥ د',
+      time: shiftTime24(prayerTimes?.fajr, 15, '05:30'),
+    },
+    {
+      id: 'at_sunrise',
+      label: 'عند الشروق',
+      time: shiftTime24(prayerTimes?.sunrise, 0, '06:15'),
+    },
+    {
+      id: 'after_sunrise',
+      label: 'بعد الشروق بـ ١٥ د',
+      time: shiftTime24(prayerTimes?.sunrise, 15, '06:30'),
+    },
+    {
+      id: 'default_morning',
+      label: '٠٦:٠٠ ص (افتراضي)',
+      time: '06:00',
+    },
+  ];
+
+  const eveningPresets = [
+    {
+      id: 'after_asr',
+      label: 'بعد العصر بـ ٣٠ د',
+      time: shiftTime24(prayerTimes?.asr, 30, '15:45'),
+    },
+    {
+      id: 'before_maghrib',
+      label: 'قبل المغرب بـ ٣٠ د',
+      time: shiftTime24(prayerTimes?.maghrib, -30, '17:00'),
+    },
+    {
+      id: 'at_maghrib',
+      label: 'عند المغرب',
+      time: shiftTime24(prayerTimes?.maghrib, 0, '17:30'),
+    },
+    {
+      id: 'default_evening',
+      label: '٠٥:٠٠ م (افتراضي)',
+      time: '17:00',
+    },
+  ];
+
+  const handleToggleScheduleAudioPreview = (period: 'morning' | 'evening', reciterId: string) => {
+    setIsSequentialShortPlaying(false);
+    setCurrentlyPlayingDhikrId(null);
+    if (
+      (playerState === 'playing' || playerState === 'loading') &&
+      activeAudioType === 'adhkar' &&
+      previewingSchedulePeriod === period
+    ) {
+      adhanPlayer.stop();
+      setPreviewingSchedulePeriod(null);
+      setPlayingSheikhName(null);
+    } else {
+      setPreviewingSchedulePeriod(period);
+      setPlayingSheikhName(getAdhkarSourceLabel(reciterId, period));
+      const label = period === 'morning' ? 'أذكار الصباح المباركة' : 'أذكار المساء المباركة';
+      adhanPlayer.playAdhkar(reciterId, label, period);
+    }
+  };
+
+  const handleResetAdhkarDefaults = () => {
+    setMorningAdhkarEnabled(true);
+    setEveningAdhkarEnabled(true);
+    setMorningTime('06:00');
+    setEveningTime('17:00');
+    setAdhkarAutoPlayAudio(true);
+    setSelectedMorningReciter('alafasy_adhkar');
+    setSelectedEveningReciter('alafasy_adhkar');
+    setSelectedShortSheikh('rotate');
+    if (typeof window !== 'undefined') {
+      localStorage.setItem('adhkar_short_sheikh', 'rotate');
+    }
+    onUpdateSettings?.({
+      morningAdhkarEnabled: true,
+      eveningAdhkarEnabled: true,
+      morningAdhkarTime: '06:00',
+      eveningAdhkarTime: '17:00',
+      adhkarAutoPlayAudio: true,
+      adhkarReciter: 'alafasy_adhkar',
+      morningAdhkarReciter: 'alafasy_adhkar',
+      eveningAdhkarReciter: 'alafasy_adhkar',
+      adhkarShortSheikh: 'rotate',
+    });
+  };
+
   return (
     <div className="max-w-4xl mx-auto space-y-5 animate-fade-in">
       <PostPrayerTasbihModal
@@ -418,27 +582,36 @@ export const AdhkarSection: React.FC<AdhkarSectionProps> = ({
         <div className="relative z-10 flex items-center justify-between gap-2 flex-wrap">
           <div className="inline-flex items-center gap-2 text-xs font-bold text-[#10B981]">
             <BookOpen className="w-4 h-4 shrink-0" />
-            <span className="truncate">حصن المسلم والذكر النبوي</span>
+            <span className="truncate">حصن المسلم وأذكار الصباح والمساء</span>
           </div>
 
-          <div className="flex items-center gap-2 shrink-0">
-            {onOpenAdhkarSettings && (
-              <button
-                type="button"
-                onClick={onOpenAdhkarSettings}
-                className="min-h-[38px] px-3 py-1.5 rounded-xl bg-[#040D0A]/85 border border-[#D4AF37]/40 hover:border-[#F3D06B] text-[#F3D06B] font-bold text-xs shadow-sm transition-all flex items-center gap-1.5 shrink-0 whitespace-nowrap cursor-pointer"
-                title="ضبط مواعيد أذكار الصباح والمساء والقارئ المفضل"
-              >
-                <Settings className="w-3.5 h-3.5 shrink-0" />
-                <span>ضبط المواعيد</span>
-                {settings && (
-                  <span className="hidden sm:inline font-mono text-[10px] text-emerald-300 opacity-90">
-                    ({settings.morningAdhkarEnabled !== false ? settings.morningAdhkarTime : 'متوقف'} ·{' '}
-                    {settings.eveningAdhkarEnabled !== false ? settings.eveningAdhkarTime : 'متوقف'})
-                  </span>
-                )}
-              </button>
-            )}
+          <div className="flex items-center gap-2 shrink-0 flex-wrap">
+            <button
+              type="button"
+              onClick={() => {
+                setActiveTabMode('daily');
+                setIsSchedulePanelOpen((prev) => !prev);
+              }}
+              aria-expanded={isSchedulePanelOpen}
+              className={`min-h-[44px] px-3.5 py-2 rounded-xl border font-bold text-xs shadow-sm transition-all flex items-center gap-1.5 shrink-0 whitespace-nowrap cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#F6D884] ${
+                isSchedulePanelOpen
+                  ? 'bg-[#07382E] border-[#F3D06B] text-[#F3D06B]'
+                  : 'bg-[#040D0A]/85 border-[#D4AF37]/40 hover:border-[#F3D06B] text-[#F3D06B]'
+              }`}
+              title="ضبط مواعيد أذكار الصباح والمساء والقارئ المفضل"
+            >
+              <Settings className="w-3.5 h-3.5 shrink-0" />
+              <span>مواعيد وقراء الصباح والمساء</span>
+              <span className="hidden sm:inline font-mono text-[10px] text-emerald-300 opacity-90">
+                ({morningAdhkarEnabled ? formatTime12Ar(morningTime) : 'متوقف'} ·{' '}
+                {eveningAdhkarEnabled ? formatTime12Ar(eveningTime) : 'متوقف'})
+              </span>
+              {isSchedulePanelOpen ? (
+                <ChevronUp className="w-3.5 h-3.5 shrink-0" />
+              ) : (
+                <ChevronDown className="w-3.5 h-3.5 shrink-0" />
+              )}
+            </button>
 
             {onNavigateHome && (
               <button
@@ -447,7 +620,7 @@ export const AdhkarSection: React.FC<AdhkarSectionProps> = ({
                 style={{
                   background: 'linear-gradient(135deg, #F3D06B 0%, #D4AF37 100%)',
                 }}
-                className="min-h-[38px] px-3.5 py-1.5 rounded-xl text-[#060B09] font-extrabold text-xs shadow-sm hover:brightness-105 active:scale-95 transition-all flex items-center gap-1.5 shrink-0 whitespace-nowrap cursor-pointer"
+                className="min-h-[44px] px-3.5 py-2 rounded-xl text-[#060B09] font-extrabold text-xs shadow-sm hover:brightness-105 active:scale-95 transition-all flex items-center gap-1.5 shrink-0 whitespace-nowrap cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#F6D884]"
                 title="العودة السريعة إلى الصفحة الرئيسية (المواقيت)"
               >
                 <Home className="w-3.5 h-3.5 shrink-0" />
@@ -497,6 +670,461 @@ export const AdhkarSection: React.FC<AdhkarSectionProps> = ({
         <HisnAlMuslimSection />
       ) : (
         <div className="theme-keep-light space-y-5">
+          {/* Integrated Collapsible Morning & Evening Adhkar Schedule & Reciters Panel */}
+          {isSchedulePanelOpen && (
+            <div
+              ref={schedulePanelRef}
+              dir="rtl"
+              style={{
+                background: 'linear-gradient(155deg, #071E17 0%, #04120D 100%)',
+                border: '1px solid rgba(207, 166, 50, 0.42)',
+              }}
+              className="rounded-[24px] p-4 sm:p-6 shadow-[0_16px_42px_rgba(0,0,0,0.45)] space-y-5 text-right animate-fade-in"
+            >
+              <div className="flex items-center justify-between flex-wrap gap-3 pb-3 border-b border-[#CFA632]/20">
+                <div className="flex items-center gap-3">
+                  <div className="w-11 h-11 rounded-2xl bg-gradient-to-br from-[#F6D884] to-[#CFA632] flex items-center justify-center text-[#04120D] shadow-lg shrink-0">
+                    <Clock className="w-5 h-5" />
+                  </div>
+                  <div>
+                    <h3 className="text-lg sm:text-xl font-bold font-amiri text-[#F6D884]">
+                      ❖ مواعيد وإعدادات أذكار الصباح والمساء ❖
+                    </h3>
+                    <p className="text-xs text-slate-300">
+                      اضبط توقيت التنبيه وقارئ الصباح وقارئ المساء بشكل مستقل — تُحفظ التغييرات تلقائياً وفورياً
+                    </p>
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-2 flex-wrap">
+                  <button
+                    type="button"
+                    onClick={handleResetAdhkarDefaults}
+                    className="min-h-[44px] px-3.5 py-2 rounded-xl bg-[#04120D] border border-[#CFA632]/40 text-[#F6D884] hover:bg-[#0A241C] text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#F6D884]"
+                  >
+                    <RotateCcw className="w-3.5 h-3.5" />
+                    <span>استعادة الافتراضي</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setIsSchedulePanelOpen(false)}
+                    className="min-h-[44px] px-3.5 py-2 rounded-xl bg-[#04120D] border border-[#34D399]/35 text-[#34D399] hover:bg-[#0A241C] text-xs font-bold flex items-center gap-1 transition-all cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#F6D884]"
+                  >
+                    <ChevronUp className="w-4 h-4" />
+                    <span>طي اللوحة</span>
+                  </button>
+                </div>
+              </div>
+
+              {/* Morning & Evening Cards Grid */}
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                {/* Morning Card */}
+                <div className="p-4 sm:p-5 rounded-2xl bg-[#04120D]/85 border border-[#CFA632]/35 space-y-4">
+                  <div className="flex items-center justify-between gap-3">
+                    <div className="flex items-center gap-2.5">
+                      <div className="w-9 h-9 rounded-xl bg-amber-500/15 border border-[#CFA632]/45 flex items-center justify-center text-[#F6D884] shrink-0">
+                        <Sunrise className="w-5 h-5" />
+                      </div>
+                      <div>
+                        <h4 className="text-base font-bold text-[#F6D884] font-amiri">أذكار الصباح</h4>
+                        <span className="text-[11px] text-slate-300 tabular-nums">
+                          {morningAdhkarEnabled ? `مفعّلة · ${formatTime12Ar(morningTime)}` : 'متوقفة مؤقتاً'}
+                        </span>
+                      </div>
+                    </div>
+
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={morningAdhkarEnabled}
+                      aria-label="تفعيل تنبيه أذكار الصباح"
+                      onClick={() => {
+                        const next = !morningAdhkarEnabled;
+                        setMorningAdhkarEnabled(next);
+                        onUpdateSettings?.({ morningAdhkarEnabled: next });
+                      }}
+                      className={`relative w-12 h-7 rounded-full transition-colors shrink-0 border cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#F6D884] ${
+                        morningAdhkarEnabled
+                          ? 'bg-[#34D399] border-emerald-300'
+                          : 'bg-slate-800 border-slate-600'
+                      }`}
+                    >
+                      <span
+                        className={`absolute top-0.5 w-5 h-5 rounded-full bg-white shadow transition-transform ${
+                          morningAdhkarEnabled ? 'left-1' : 'right-1'
+                        }`}
+                      />
+                    </button>
+                  </div>
+
+                  <div className={`space-y-3 transition-opacity ${morningAdhkarEnabled ? 'opacity-100' : 'opacity-50 pointer-events-none'}`}>
+                    <label className="block space-y-1.5">
+                      <span className="text-xs font-bold text-slate-200 flex items-center justify-between">
+                        <span>وقت التنبيه والتشغيل الصباحي:</span>
+                        <span className="font-mono tabular-nums text-[#F6D884]">{formatTime12Ar(morningTime)}</span>
+                      </span>
+                      <input
+                        type="time"
+                        dir="ltr"
+                        value={morningTime}
+                        onChange={(e) => {
+                          const val = e.target.value || '06:00';
+                          setMorningTime(val);
+                          onUpdateSettings?.({ morningAdhkarTime: val });
+                        }}
+                        className="w-full min-h-[44px] bg-[#071E17] border border-[#CFA632]/40 rounded-xl px-4 py-2 text-sm font-mono font-bold text-white focus:outline-none focus:border-[#F6D884]"
+                      />
+                    </label>
+
+                    <div className="space-y-1.5">
+                      <div className="text-[11px] font-bold text-[#F6D884]">اختصارات سريعة حسب مواقيت اليوم:</div>
+                      <div className="grid grid-cols-2 gap-1.5">
+                        {morningPresets.map((preset) => {
+                          const active = morningTime === preset.time;
+                          return (
+                            <button
+                              key={preset.id}
+                              type="button"
+                              onClick={() => {
+                                setMorningTime(preset.time);
+                                onUpdateSettings?.({ morningAdhkarTime: preset.time });
+                              }}
+                              className={`min-h-[44px] px-2.5 py-2 rounded-xl border text-[11px] font-bold transition-all text-right flex items-center justify-between gap-1 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#F6D884] ${
+                                active
+                                  ? 'bg-[#0A241C] border-[#F6D884] text-[#F6D884]'
+                                  : 'bg-[#071E17] border-[#CFA632]/20 text-slate-300 hover:border-[#CFA632]/50'
+                              }`}
+                            >
+                              <span className="truncate">{preset.label}</span>
+                              <span className="font-mono tabular-nums text-[10px] opacity-80 shrink-0">{preset.time}</span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+
+                    <label className="block space-y-1.5">
+                      <span className="text-[11px] font-bold text-[#F6D884] block">
+                        الشيخ القارئ لأذكار الصباح:
+                      </span>
+                      <select
+                        value={selectedMorningReciter}
+                        onChange={(e) => handleMorningReciterChange(e.target.value)}
+                        className="w-full min-h-[44px] bg-[#071E17] border border-[#CFA632]/35 rounded-xl px-3 py-2 text-xs text-slate-100 font-semibold focus:outline-none focus:border-[#F6D884] text-right cursor-pointer"
+                      >
+                        {morningSources.map((src) => (
+                          <option key={src.id} value={src.id}>
+                            {src.morningLabelAr || src.nameAr}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+
+                    <div className="flex flex-col sm:flex-row gap-2">
+                      <button
+                        type="button"
+                        onClick={() => handleToggleScheduleAudioPreview('morning', selectedMorningReciter)}
+                        className={`flex-1 min-h-[44px] px-3 py-2 rounded-xl border text-xs font-bold flex items-center justify-center gap-2 transition-all cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#F6D884] ${
+                          (playerState === 'playing' || playerState === 'loading') &&
+                          activeAudioType === 'adhkar' &&
+                          previewingSchedulePeriod === 'morning'
+                            ? 'bg-rose-600 border-rose-500 text-white'
+                            : 'bg-[#0A241C] border-[#CFA632]/40 text-[#F6D884] hover:bg-[#0E3126]'
+                        }`}
+                      >
+                        {(playerState === 'playing' || playerState === 'loading') &&
+                        activeAudioType === 'adhkar' &&
+                        previewingSchedulePeriod === 'morning' ? (
+                          <>
+                            <Square className="w-3.5 h-3.5 fill-current" />
+                            <span>إيقاف الصباح</span>
+                          </>
+                        ) : (
+                          <>
+                            <Play className="w-3.5 h-3.5 fill-current" />
+                            <span>استماع للصباح</span>
+                          </>
+                        )}
+                      </button>
+
+                      {onOpenScheduledAdhkarModal && (
+                        <button
+                          type="button"
+                          onClick={() => onOpenScheduledAdhkarModal('morning')}
+                          className="min-h-[44px] px-3 py-2 rounded-xl border border-[#F6D884]/50 bg-[#0A241C] hover:bg-[#0E3126] text-[#F6D884] text-xs font-bold flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#F6D884]"
+                        >
+                          <Sparkles className="w-3.5 h-3.5 shrink-0" />
+                          <span>معاينة النافذة</span>
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                </div>
+
+                {/* Evening Card */}
+                <div className="p-4 sm:p-5 rounded-2xl bg-[#04120D]/85 border border-[#CFA632]/35 space-y-4">
+                  <div className="flex items-center justify-between gap-3">
+                    <div className="flex items-center gap-2.5">
+                      <div className="w-9 h-9 rounded-xl bg-sky-500/15 border border-sky-400/40 flex items-center justify-center text-sky-300 shrink-0">
+                        <Moon className="w-5 h-5" />
+                      </div>
+                      <div>
+                        <h4 className="text-base font-bold text-[#F6D884] font-amiri">أذكار المساء</h4>
+                        <span className="text-[11px] text-slate-300 tabular-nums">
+                          {eveningAdhkarEnabled ? `مفعّلة · ${formatTime12Ar(eveningTime)}` : 'متوقفة مؤقتاً'}
+                        </span>
+                      </div>
+                    </div>
+
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={eveningAdhkarEnabled}
+                      aria-label="تفعيل تنبيه أذكار المساء"
+                      onClick={() => {
+                        const next = !eveningAdhkarEnabled;
+                        setEveningAdhkarEnabled(next);
+                        onUpdateSettings?.({ eveningAdhkarEnabled: next });
+                      }}
+                      className={`relative w-12 h-7 rounded-full transition-colors shrink-0 border cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#F6D884] ${
+                        eveningAdhkarEnabled
+                          ? 'bg-[#34D399] border-emerald-300'
+                          : 'bg-slate-800 border-slate-600'
+                      }`}
+                    >
+                      <span
+                        className={`absolute top-0.5 w-5 h-5 rounded-full bg-white shadow transition-transform ${
+                          eveningAdhkarEnabled ? 'left-1' : 'right-1'
+                        }`}
+                      />
+                    </button>
+                  </div>
+
+                  <div className={`space-y-3 transition-opacity ${eveningAdhkarEnabled ? 'opacity-100' : 'opacity-50 pointer-events-none'}`}>
+                    <label className="block space-y-1.5">
+                      <span className="text-xs font-bold text-slate-200 flex items-center justify-between">
+                        <span>وقت التنبيه والتشغيل المسائي:</span>
+                        <span className="font-mono tabular-nums text-[#F6D884]">{formatTime12Ar(eveningTime)}</span>
+                      </span>
+                      <input
+                        type="time"
+                        dir="ltr"
+                        value={eveningTime}
+                        onChange={(e) => {
+                          const val = e.target.value || '17:00';
+                          setEveningTime(val);
+                          onUpdateSettings?.({ eveningAdhkarTime: val });
+                        }}
+                        className="w-full min-h-[44px] bg-[#071E17] border border-[#CFA632]/40 rounded-xl px-4 py-2 text-sm font-mono font-bold text-white focus:outline-none focus:border-[#F6D884]"
+                      />
+                    </label>
+
+                    <div className="space-y-1.5">
+                      <div className="text-[11px] font-bold text-[#F6D884]">اختصارات سريعة حسب مواقيت اليوم:</div>
+                      <div className="grid grid-cols-2 gap-1.5">
+                        {eveningPresets.map((preset) => {
+                          const active = eveningTime === preset.time;
+                          return (
+                            <button
+                              key={preset.id}
+                              type="button"
+                              onClick={() => {
+                                setEveningTime(preset.time);
+                                onUpdateSettings?.({ eveningAdhkarTime: preset.time });
+                              }}
+                              className={`min-h-[44px] px-2.5 py-2 rounded-xl border text-[11px] font-bold transition-all text-right flex items-center justify-between gap-1 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#F6D884] ${
+                                active
+                                  ? 'bg-[#0A241C] border-[#F6D884] text-[#F6D884]'
+                                  : 'bg-[#071E17] border-[#CFA632]/20 text-slate-300 hover:border-[#CFA632]/50'
+                              }`}
+                            >
+                              <span className="truncate">{preset.label}</span>
+                              <span className="font-mono tabular-nums text-[10px] opacity-80 shrink-0">{preset.time}</span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+
+                    <label className="block space-y-1.5">
+                      <span className="text-[11px] font-bold text-sky-300 block">
+                        الشيخ القارئ لأذكار المساء:
+                      </span>
+                      <select
+                        value={selectedEveningReciter}
+                        onChange={(e) => handleEveningReciterChange(e.target.value)}
+                        className="w-full min-h-[44px] bg-[#071E17] border border-[#CFA632]/35 rounded-xl px-3 py-2 text-xs text-slate-100 font-semibold focus:outline-none focus:border-[#F6D884] text-right cursor-pointer"
+                      >
+                        {eveningSources.map((src) => (
+                          <option key={src.id} value={src.id}>
+                            {src.eveningLabelAr || src.nameAr}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+
+                    <div className="flex flex-col sm:flex-row gap-2">
+                      <button
+                        type="button"
+                        onClick={() => handleToggleScheduleAudioPreview('evening', selectedEveningReciter)}
+                        className={`flex-1 min-h-[44px] px-3 py-2 rounded-xl border text-xs font-bold flex items-center justify-center gap-2 transition-all cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#F6D884] ${
+                          (playerState === 'playing' || playerState === 'loading') &&
+                          activeAudioType === 'adhkar' &&
+                          previewingSchedulePeriod === 'evening'
+                            ? 'bg-rose-600 border-rose-500 text-white'
+                            : 'bg-[#0A241C] border-[#CFA632]/40 text-[#F6D884] hover:bg-[#0E3126]'
+                        }`}
+                      >
+                        {(playerState === 'playing' || playerState === 'loading') &&
+                        activeAudioType === 'adhkar' &&
+                        previewingSchedulePeriod === 'evening' ? (
+                          <>
+                            <Square className="w-3.5 h-3.5 fill-current" />
+                            <span>إيقاف المساء</span>
+                          </>
+                        ) : (
+                          <>
+                            <Play className="w-3.5 h-3.5 fill-current" />
+                            <span>استماع للمساء</span>
+                          </>
+                        )}
+                      </button>
+
+                      {onOpenScheduledAdhkarModal && (
+                        <button
+                          type="button"
+                          onClick={() => onOpenScheduledAdhkarModal('evening')}
+                          className="min-h-[44px] px-3 py-2 rounded-xl border border-sky-400/50 bg-[#072b38] hover:bg-[#0b3c4d] text-sky-200 text-xs font-bold flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#F6D884]"
+                        >
+                          <Sparkles className="w-3.5 h-3.5 shrink-0" />
+                          <span>معاينة النافذة</span>
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              {/* Auto-Play Toggle */}
+              <div className="flex items-center justify-between gap-4 p-4 rounded-2xl bg-[#04120D]/85 border border-[#CFA632]/25">
+                <div className="space-y-0.5 text-right">
+                  <div className="text-xs sm:text-sm font-bold text-white">
+                    تشغيل التلاوة الصوتية تلقائياً عند حلول وقت الأذكار
+                  </div>
+                  <div className="text-[11px] text-slate-300">
+                    عند الإيقاف، يظهر إشعار وبطاقة تنبيه فقط في الموعد المحدد دون تشغيل الصوت تلقائياً
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={adhkarAutoPlayAudio}
+                  aria-label="تشغيل التلاوة الصوتية تلقائياً عند حلول وقت الأذكار"
+                  onClick={() => {
+                    const next = !adhkarAutoPlayAudio;
+                    setAdhkarAutoPlayAudio(next);
+                    onUpdateSettings?.({ adhkarAutoPlayAudio: next });
+                  }}
+                  className={`relative w-12 h-7 rounded-full transition-colors shrink-0 border cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#F6D884] ${
+                    adhkarAutoPlayAudio
+                      ? 'bg-[#34D399] border-emerald-300'
+                      : 'bg-slate-800 border-slate-600'
+                  }`}
+                >
+                  <span
+                    className={`absolute top-0.5 w-5 h-5 rounded-full bg-white shadow transition-transform ${
+                      adhkarAutoPlayAudio ? 'left-1' : 'right-1'
+                    }`}
+                  />
+                </button>
+              </div>
+
+              {/* Independent Morning & Evening Full Wird Sheikhs Catalog */}
+              <div className="p-4 sm:p-5 rounded-2xl bg-[#04120D]/85 border border-[#CFA632]/30 space-y-3.5">
+                <div className="flex items-center justify-between flex-wrap gap-2">
+                  <div>
+                    <h4 className="text-sm sm:text-base font-bold text-[#F6D884] font-amiri">
+                      كتالوج شيوخ الوِرد الكامل (اختيار مستقل للصباح والمساء)
+                    </h4>
+                    <div className="text-[11px] text-slate-300 flex flex-wrap items-center gap-x-2 gap-y-0.5 mt-0.5">
+                      <span>
+                        الصباح: <strong className="text-[#34D399]">{currentMorningReciterLabel}</strong>
+                      </span>
+                      <span aria-hidden="true" className="text-[#CFA632]/50">·</span>
+                      <span>
+                        المساء: <strong className="text-sky-300">{currentEveningReciterLabel}</strong>
+                      </span>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-2 gap-1.5 bg-[#071E17] p-1.5 rounded-2xl border border-[#CFA632]/25">
+                  <button
+                    type="button"
+                    onClick={() => setGalleryPeriodTab('morning')}
+                    className={`min-h-[44px] px-3 py-2 rounded-xl text-xs font-bold transition-all flex items-center justify-center gap-2 whitespace-nowrap cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#F6D884] ${
+                      galleryPeriodTab === 'morning'
+                        ? 'bg-gradient-to-l from-[#F6D884] to-[#CFA632] text-[#04120D] font-extrabold shadow-sm'
+                        : 'text-slate-300 hover:text-white'
+                    }`}
+                  >
+                    <Sunrise className="w-4 h-4 shrink-0" />
+                    <span>شيوخ أذكار الصباح</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setGalleryPeriodTab('evening')}
+                    className={`min-h-[44px] px-3 py-2 rounded-xl text-xs font-bold transition-all flex items-center justify-center gap-2 whitespace-nowrap cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#F6D884] ${
+                      galleryPeriodTab === 'evening'
+                        ? 'bg-gradient-to-l from-[#34D399] to-[#059669] text-[#04120D] font-extrabold shadow-sm'
+                        : 'text-slate-300 hover:text-white'
+                    }`}
+                  >
+                    <Moon className="w-4 h-4 shrink-0" />
+                    <span>شيوخ أذكار المساء</span>
+                  </button>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  {(galleryPeriodTab === 'evening' ? eveningSources : morningSources).map((reciter) => {
+                    const activeId =
+                      galleryPeriodTab === 'evening' ? selectedEveningReciter : selectedMorningReciter;
+                    const isSelected = activeId === reciter.id;
+                    const displayName =
+                      galleryPeriodTab === 'evening'
+                        ? reciter.eveningLabelAr || reciter.nameAr
+                        : reciter.morningLabelAr || reciter.nameAr;
+                    return (
+                      <button
+                        key={`${galleryPeriodTab}-${reciter.id}`}
+                        type="button"
+                        onClick={() =>
+                          galleryPeriodTab === 'evening'
+                            ? handleEveningReciterChange(reciter.id)
+                            : handleMorningReciterChange(reciter.id)
+                        }
+                        className={`min-h-[48px] p-3 rounded-xl border text-right transition-all flex items-center justify-between gap-2.5 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#F6D884] ${
+                          isSelected
+                            ? 'bg-gradient-to-br from-[#0A241C] to-[#061812] border-[#F6D884] ring-1 ring-[#CFA632]/45'
+                            : 'bg-[#071E17] border-[#CFA632]/20 hover:border-[#CFA632]/50'
+                        }`}
+                      >
+                        <span className="text-xs font-bold text-slate-100 leading-snug">{displayName}</span>
+                        <span
+                          className={`w-4 h-4 rounded-full border flex items-center justify-center shrink-0 ${
+                            isSelected ? 'border-[#F6D884] bg-[#F6D884]/25' : 'border-slate-600'
+                          }`}
+                        >
+                          {isSelected && <span className="w-2 h-2 rounded-full bg-[#F6D884]" />}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            </div>
+          )}
+
           {/* Unified Sleek Mihrab Console: Category Filter + Daily Progress + Sheikh Audio Player */}
           <div
             style={{

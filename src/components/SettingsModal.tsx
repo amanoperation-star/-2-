@@ -36,12 +36,11 @@ import {
   ChevronDown,
   ChevronUp,
   Tv,
+  LocateFixed,
 } from 'lucide-react';
 import { ApkGuideCard } from './ApkGuideCard';
 import { NotificationShadeSettingsCard } from './NotificationShadeSettingsCard';
 import { PrayerTimesControlPage } from './PrayerTimesControlPage';
-import { DuhaSunriseSection } from './DuhaSunriseSection';
-import { SelectedSurahModalData, SurahReaderModal } from './SurahReaderModal';
 import {
   CityLocation,
   CalculationMethodId,
@@ -52,6 +51,7 @@ import {
   AutoThemeTriggerMode,
 } from '../types';
 import { CITIES, CALCULATION_METHODS_LIST, calculatePrayerTimes } from '../utils/prayerCalculator';
+import { GPS_CUSTOM_LOCATION_ID } from '../utils/gpsLocation';
 import {
   adhanPlayer,
   AdhanAudioSource,
@@ -59,7 +59,6 @@ import {
   FAJR_ADHAN_SOURCES,
   DUA_SOURCES,
   getDuaSource,
-  getAdhkarSourcesForPeriod,
   getAdhkarSourceLabel,
   resolveValidAdhkarReciterForPeriod,
   SALAWAT_SHEIKH_VOICES,
@@ -70,10 +69,6 @@ import {
   PreAdhanVoiceProfile,
   IQAMA_SHEIKH_VOICES,
   IqamaVoiceProfile,
-  ASMA_ALLAH_VOICES,
-  AsmaAllahVoiceModeOption,
-  AsmaAllahVoiceProfile,
-  normalizeAsmaAllahVoiceMode,
   AudioPlayerState,
 } from '../utils/audioAdhan';
 import {
@@ -99,28 +94,19 @@ import {
 import { LIVE_BACKGROUNDS } from '../utils/backgroundsData';
 import { APP_THEMES, evaluateAutoThemePeriod, normalizeThemeId } from '../utils/themesData';
 import {
-  countCompletedFastingDays,
-  evaluateFastingCalculator,
-  loadFastingIntent,
-  loadFastingPreferences,
-  saveFastingIntent,
-  saveFastingPreferences,
-} from '../utils/fastingCalculator';
-import {
   WIDGET_SIZES,
   WIDGET_THEMES,
   WidgetStudioConfig,
   loadWidgetConfig,
   saveWidgetConfig,
 } from '../utils/widgetStudioData';
-import { SHORT_ADHKAR_SHEIKHS, ShortAdhkarSheikhId } from '../utils/shortAdhkarAudio';
 import {
   ADHAN_MOSQUE_SCENES,
   AdhanMotionStyle,
   DEFAULT_ENABLED_ADHAN_MOSQUES,
 } from '../utils/adhanScenesData';
 
-export type SettingsTabId = 'general' | 'prayer_times' | 'iqama' | 'adhkar' | 'themes' | 'simulations' | 'fasting' | 'widgets' | 'android';
+export type SettingsTabId = 'general' | 'prayer_times' | 'iqama' | 'themes' | 'simulations' | 'widgets' | 'android';
 
 interface SettingsModalProps {
   isOpen: boolean;
@@ -146,7 +132,14 @@ interface SettingsModalProps {
   onTestPostPrayerCheckin?: () => void;
   onOpenFullScreenAdhanSimulation?: () => void;
   onOpenScheduledAdhkarModal?: (period: 'morning' | 'evening') => void;
-  onOpenAsmaAllahModal?: (options?: { autoPlay?: boolean; voiceMode?: AsmaAllahVoiceModeOption }) => void;
+  onDetectGpsLocation?: () => Promise<{
+    ok: boolean;
+    message: string;
+    suggestedMethod?: CalculationMethodId;
+    location?: CityLocation;
+  }>;
+  onOpenDuhaSection?: () => void;
+  onPreviewDuhaAlert?: (kind: 'sunrise' | 'duha_ishraq' | 'duha_peak') => void;
 }
 
 export const SettingsModal: React.FC<SettingsModalProps> = ({
@@ -173,7 +166,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   onTestPostPrayerCheckin,
   onOpenFullScreenAdhanSimulation,
   onOpenScheduledAdhkarModal,
-  onOpenAsmaAllahModal,
+  onDetectGpsLocation,
+  onOpenDuhaSection,
+  onPreviewDuhaAlert,
 }) => {
   const [internalWidgetConfig, setInternalWidgetConfig] = useState<WidgetStudioConfig>(() =>
     loadWidgetConfig()
@@ -232,30 +227,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [iqamaTimes, setIqamaTimes] = useState<IqamaTimes>(
     settings.iqamaMinutes || { fajr: 25, dhuhr: 20, asr: 20, maghrib: 10, isha: 20 }
   );
-  const [morningTime, setMorningTime] = useState<string>(settings.morningAdhkarTime || '06:00');
-  const [eveningTime, setEveningTime] = useState<string>(settings.eveningAdhkarTime || '17:00');
-  const [morningAdhkarEnabled, setMorningAdhkarEnabled] = useState<boolean>(settings.morningAdhkarEnabled ?? true);
-  const [eveningAdhkarEnabled, setEveningAdhkarEnabled] = useState<boolean>(settings.eveningAdhkarEnabled ?? true);
-  const [adhkarAutoPlayAudio, setAdhkarAutoPlayAudio] = useState<boolean>(settings.adhkarAutoPlayAudio ?? true);
-  const [selectedMorningAdhkarReciter, setSelectedMorningAdhkarReciter] = useState<string>(() =>
-    resolveValidAdhkarReciterForPeriod(
-      settings.morningAdhkarReciter || settings.adhkarReciter,
-      'morning',
-      true
-    )
-  );
-  const [selectedEveningAdhkarReciter, setSelectedEveningAdhkarReciter] = useState<string>(() =>
-    resolveValidAdhkarReciterForPeriod(
-      settings.eveningAdhkarReciter || settings.adhkarReciter,
-      'evening',
-      true
-    )
-  );
-  const [adhkarGalleryPeriodTab, setAdhkarGalleryPeriodTab] = useState<'morning' | 'evening'>('morning');
-  const [selectedShortAdhkarSheikh, setSelectedShortAdhkarSheikh] = useState<ShortAdhkarSheikhId>(
-    (settings.adhkarShortSheikh as ShortAdhkarSheikhId) || 'rotate'
-  );
   const [previewingAdhkarPeriod, setPreviewingAdhkarPeriod] = useState<'morning' | 'evening' | 'general' | null>(null);
+  const [isDetectingGps, setIsDetectingGps] = useState<boolean>(false);
+  const [gpsStatusMsg, setGpsStatusMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [selectedIqamaStyle, setSelectedIqamaStyle] = useState<'ring' | 'split' | 'pill'>(settings.iqamaStyle || 'ring');
   const [selectedAdhanLayout, setSelectedAdhanLayout] = useState<'editorial-horizon' | 'architectural-sanctuary' | 'ambient-aura'>(settings.adhanModalLayout || 'editorial-horizon');
   const [selectedAdhanCountdownStyle, setSelectedAdhanCountdownStyle] = useState<'islamic-mihrab' | 'rub-el-hizb' | 'mashrabiya-arabesque' | 'celestial-astrolabe'>(settings.adhanCountdownStyle || 'islamic-mihrab');
@@ -304,24 +278,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [previewingSalawatId, setPreviewingSalawatId] = useState<string | null>(null);
   const [salawatErrorMsg, setSalawatErrorMsg] = useState<string | null>(null);
   const [adhkarErrorMsg, setAdhkarErrorMsg] = useState<string | null>(null);
-  const [asmaAllahEnabled, setAsmaAllahEnabled] = useState<boolean>(settings.asmaAllahEnabled ?? true);
-  const [asmaAllahScheduleMode, setAsmaAllahScheduleMode] = useState<'daily' | 'interval'>(
-    settings.asmaAllahScheduleMode === 'interval' ? 'interval' : 'daily'
-  );
-  const [asmaAllahDailyTime, setAsmaAllahDailyTime] = useState<string>(
-    settings.asmaAllahDailyTime || '08:00'
-  );
-  const [asmaAllahIntervalHours, setAsmaAllahIntervalHours] = useState<2 | 3 | 4 | 6 | 12>(
-    settings.asmaAllahIntervalHours ?? 4
-  );
-  const [asmaAllahVoiceMode, setAsmaAllahVoiceMode] = useState<AsmaAllahVoiceModeOption>(
-    normalizeAsmaAllahVoiceMode(settings.asmaAllahVoiceMode)
-  );
-  const [asmaAllahRespectQuietHours, setAsmaAllahRespectQuietHours] = useState<boolean>(
-    settings.asmaAllahRespectQuietHours ?? true
-  );
-  const [previewingAsmaId, setPreviewingAsmaId] = useState<string | null>(null);
-  const [asmaErrorMsg, setAsmaErrorMsg] = useState<string | null>(null);
 
   // Iqama Voice & Auto-Play State
   const [iqamaAutoPlayEnabled, setIqamaAutoPlayEnabled] = useState<boolean>(settings.iqamaAutoPlayEnabled ?? true);
@@ -352,20 +308,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [autoThemeCustomDayTime, setAutoThemeCustomDayTime] = useState<string>(settings.autoThemeCustomDayTime || '06:00');
   const [autoThemeCustomNightTime, setAutoThemeCustomNightTime] = useState<string>(settings.autoThemeCustomNightTime || '18:00');
 
-  // Fasting & Voluntary Alerts + Ambient StandBy Auto Landscape
-  const initialFastingPrefs = loadFastingPreferences();
-  const [fastingWhiteDaysEnabled, setFastingWhiteDaysEnabled] = useState<boolean>(
-    settings.fastingWhiteDaysEnabled ?? initialFastingPrefs.whiteDaysEnabled
-  );
-  const [fastingMonThuEnabled, setFastingMonThuEnabled] = useState<boolean>(
-    settings.fastingMonThuEnabled ?? initialFastingPrefs.monThuEnabled
-  );
-  const [fastingAshuraArafahEnabled, setFastingAshuraArafahEnabled] = useState<boolean>(
-    settings.fastingAshuraArafahEnabled ?? initialFastingPrefs.ashuraArafahEnabled
-  );
-  const [showFastingStatsInRecord, setShowFastingStatsInRecord] = useState<boolean>(
-    settings.showFastingStatsInRecord ?? initialFastingPrefs.showFastingStatsInRecord
-  );
+  // Ambient StandBy Auto Landscape & Post-Prayer Check-in
   const [ambientStandbyAutoLandscape, setAmbientStandbyAutoLandscape] = useState<boolean>(
     settings.ambientStandbyAutoLandscape ?? false
   );
@@ -385,7 +328,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     settings.postPrayerIncludeSunnah ?? true
   );
   const [postPrayerItemGuardNotice, setPostPrayerItemGuardNotice] = useState<string | null>(null);
-  const [fastingIntentDraft, setFastingIntentDraft] = useState<boolean>(() => loadFastingIntent());
 
   // Android Mobile & Android TV (APK) Settings
   const [tvRemoteFocusEnabled, setTvRemoteFocusEnabled] = useState<boolean>(
@@ -410,7 +352,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [notificationMosqueTheme, setNotificationMosqueTheme] = useState<NotificationMosqueTheme>(
     settings.notificationMosqueTheme || 'auto'
   );
-  const [duhaSelectedSurah, setDuhaSelectedSurah] = useState<SelectedSurahModalData | null>(null);
 
   useEffect(() => {
     setIsAudioUnlocked(adhanPlayer.getIsUnlocked());
@@ -449,8 +390,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           setSalawatErrorMsg(msg);
         } else if (errType === 'adhkar') {
           setAdhkarErrorMsg(msg);
-        } else if (errType === 'asma_allah') {
-          setAsmaErrorMsg(msg);
         }
       },
       onUnlocked: () => setIsAudioUnlocked(true),
@@ -490,7 +429,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       setActiveSettingsTab(initialTab || 'general');
       setSalawatErrorMsg(null);
       setAdhkarErrorMsg(null);
-      setAsmaErrorMsg(null);
       const s = settingsRef.current;
       const loc = currentLocationRef.current;
       setSelectedBgId(s.activeBackgroundId || 'makkah_live');
@@ -513,34 +451,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       setPreReminder(s.preAdhanReminderMinutes ?? 10);
       setPreSound(s.preAdhanSoundEnabled ?? true);
       setIqamaTimes(s.iqamaMinutes || { fajr: 25, dhuhr: 20, asr: 20, maghrib: 10, isha: 20 });
-      setMorningTime(s.morningAdhkarTime || '06:00');
-      setEveningTime(s.eveningAdhkarTime || '17:00');
-      setMorningAdhkarEnabled(s.morningAdhkarEnabled ?? true);
-      setEveningAdhkarEnabled(s.eveningAdhkarEnabled ?? true);
-      setAdhkarAutoPlayAudio(s.adhkarAutoPlayAudio ?? true);
-      setSelectedMorningAdhkarReciter(
-        resolveValidAdhkarReciterForPeriod(
-          s.morningAdhkarReciter || s.adhkarReciter,
-          'morning',
-          true
-        )
-      );
-      setSelectedEveningAdhkarReciter(
-        resolveValidAdhkarReciterForPeriod(
-          s.eveningAdhkarReciter || s.adhkarReciter,
-          'evening',
-          true
-        )
-      );
-      const savedShortSheikh =
-        s.adhkarShortSheikh ||
-        (typeof window !== 'undefined' ? localStorage.getItem('adhkar_short_sheikh') : null) ||
-        'rotate';
-      setSelectedShortAdhkarSheikh(
-        (SHORT_ADHKAR_SHEIKHS.some((item) => item.id === savedShortSheikh)
-          ? savedShortSheikh
-          : 'rotate') as ShortAdhkarSheikhId
-      );
+      setGpsStatusMsg(null);
       setSelectedIqamaStyle(s.iqamaStyle || 'ring');
       setSelectedAdhanLayout(s.adhanModalLayout || 'editorial-horizon');
       setSelectedAdhanCountdownStyle(s.adhanCountdownStyle || 'islamic-mihrab');
@@ -571,12 +482,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       setSalawatScheduleEnabled(Boolean(s.salawatScheduleEnabled));
       setSalawatStartTime(s.salawatStartTime || '07:00');
       setSalawatEndTime(s.salawatEndTime || '22:00');
-      setAsmaAllahEnabled(s.asmaAllahEnabled ?? true);
-      setAsmaAllahScheduleMode(s.asmaAllahScheduleMode === 'interval' ? 'interval' : 'daily');
-      setAsmaAllahDailyTime(s.asmaAllahDailyTime || '08:00');
-      setAsmaAllahIntervalHours(s.asmaAllahIntervalHours ?? 4);
-      setAsmaAllahVoiceMode(normalizeAsmaAllahVoiceMode(s.asmaAllahVoiceMode));
-      setAsmaAllahRespectQuietHours(s.asmaAllahRespectQuietHours ?? true);
       setPreAdhanVoiceMode(
         s.preAdhanVoiceMode &&
           ['rotate', 'mishary', 'dosari', 'muaiqly', 'minshawi', 'abdulbasit', 'qatami'].includes(
@@ -605,11 +510,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       setAutoThemeMode(s.autoThemeMode || 'sunrise_maghrib');
       setAutoThemeCustomDayTime(s.autoThemeCustomDayTime || '06:00');
       setAutoThemeCustomNightTime(s.autoThemeCustomNightTime || '18:00');
-      const fp = loadFastingPreferences();
-      setFastingWhiteDaysEnabled(s.fastingWhiteDaysEnabled ?? fp.whiteDaysEnabled);
-      setFastingMonThuEnabled(s.fastingMonThuEnabled ?? fp.monThuEnabled);
-      setFastingAshuraArafahEnabled(s.fastingAshuraArafahEnabled ?? fp.ashuraArafahEnabled);
-      setShowFastingStatsInRecord(s.showFastingStatsInRecord ?? fp.showFastingStatsInRecord);
       setAmbientStandbyAutoLandscape(s.ambientStandbyAutoLandscape ?? false);
       setPostPrayerCheckinEnabled(s.postPrayerCheckinEnabled ?? true);
       setPostPrayerCheckinMinutes(s.postPrayerCheckinMinutes ?? 20);
@@ -617,7 +517,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       setPostPrayerIncludeAdhkar(s.postPrayerIncludeAdhkar ?? true);
       setPostPrayerIncludeSunnah(s.postPrayerIncludeSunnah ?? true);
       setPostPrayerItemGuardNotice(null);
-      setFastingIntentDraft(loadFastingIntent());
       setTvRemoteFocusEnabled(s.tvRemoteFocusEnabled ?? true);
       setKeepScreenAwakeAlways(s.keepScreenAwakeAlways ?? false);
       setAutoEnterTvDisplay(s.autoEnterTvDisplay ?? false);
@@ -708,7 +607,13 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   ) => {
     const resolvedReciterId =
       reciterId ||
-      (period === 'evening' ? selectedEveningAdhkarReciter : selectedMorningAdhkarReciter);
+      resolveValidAdhkarReciterForPeriod(
+        period === 'evening'
+          ? settings.eveningAdhkarReciter || settings.adhkarReciter
+          : settings.morningAdhkarReciter || settings.adhkarReciter,
+        period === 'evening' ? 'evening' : 'morning',
+        true
+      );
 
     setAdhkarErrorMsg(null);
     if (
@@ -728,16 +633,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             : 'أذكار الصباح والمساء المكتوبة';
       adhanPlayer.playAdhkar(resolvedReciterId, label, period);
     }
-  };
-
-  const shiftTime24 = (baseTimeStr: string | undefined, offsetMinutes: number, fallback: string): string => {
-    if (!baseTimeStr || !baseTimeStr.includes(':')) return fallback;
-    const [hRaw, mRaw] = baseTimeStr.split(':').map(Number);
-    if (Number.isNaN(hRaw) || Number.isNaN(mRaw)) return fallback;
-    const total = (((hRaw * 60 + mRaw + offsetMinutes) % (24 * 60)) + 24 * 60) % (24 * 60);
-    const nh = Math.floor(total / 60);
-    const nm = total % 60;
-    return `${String(nh).padStart(2, '0')}:${String(nm).padStart(2, '0')}`;
   };
 
   const handleToggleSample = (reciterKey: string, isFajr: boolean = false) => {
@@ -840,22 +735,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     }
   };
 
-  const handleToggleAsmaPreview = (voiceIdOrMode: AsmaAllahVoiceModeOption) => {
-    setAsmaErrorMsg(null);
-    if (
-      (playerState === 'playing' || playerState === 'loading') &&
-      activeAudioType === 'asma_allah' &&
-      previewingAsmaId === voiceIdOrMode
-    ) {
-      adhanPlayer.stopAsmaAllah();
-      setPreviewingAsmaId(null);
-      return;
-    }
-
-    setPreviewingAsmaId(voiceIdOrMode);
-    void adhanPlayer.playAsmaAllah(voiceIdOrMode, { isAutoTrigger: false });
-  };
-
   const handleToggleIqamaPreview = (voiceIdOrMode: string = iqamaVoiceMode, prayerNameAr?: string) => {
     if (
       (playerState === 'playing' || playerState === 'loading') &&
@@ -935,7 +814,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   };
 
   const handleSaveChanges = () => {
-    const chosenCity = CITIES.find((c) => c.id === selectedCityId) || currentLocation;
+    const chosenCity =
+      selectedCityId === GPS_CUSTOM_LOCATION_ID && currentLocation.id === GPS_CUSTOM_LOCATION_ID
+        ? currentLocation
+        : CITIES.find((c) => c.id === selectedCityId) || currentLocation;
     onSelectCity(chosenCity);
     onUpdateSettings({
       activeBackgroundId: selectedBgId,
@@ -951,15 +833,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       iqamaMinutes: iqamaTimes,
       iqamaAutoPlayEnabled,
       iqamaVoiceMode,
-      morningAdhkarTime: morningTime,
-      eveningAdhkarTime: eveningTime,
-      morningAdhkarEnabled,
-      eveningAdhkarEnabled,
-      adhkarAutoPlayAudio,
-      adhkarReciter: selectedMorningAdhkarReciter,
-      morningAdhkarReciter: selectedMorningAdhkarReciter,
-      eveningAdhkarReciter: selectedEveningAdhkarReciter,
-      adhkarShortSheikh: selectedShortAdhkarSheikh,
       iqamaStyle: selectedIqamaStyle,
       adhanModalLayout: selectedAdhanLayout,
       adhanCountdownStyle: selectedAdhanCountdownStyle,
@@ -980,13 +853,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       salawatScheduleEnabled,
       salawatStartTime,
       salawatEndTime,
-      asmaAllahEnabled,
-      asmaAllahScheduleMode,
-      asmaAllahDailyTime,
-      asmaAllahIntervalHours,
-      asmaAllahVoiceMode,
-      asmaAllahRespectQuietHours,
       cityId: chosenCity.id,
+      customLocation: chosenCity.id === GPS_CUSTOM_LOCATION_ID ? chosenCity : undefined,
+      autoLocation: chosenCity.id === GPS_CUSTOM_LOCATION_ID ? true : settings.autoLocation,
       lastThirdNightEnabled: lastThirdEnabled,
       lastThirdNightMode: lastThirdMode,
       lastThirdNightCustomTime: lastThirdCustomTime,
@@ -998,10 +867,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       autoThemeMode,
       autoThemeCustomDayTime,
       autoThemeCustomNightTime,
-      fastingWhiteDaysEnabled,
-      fastingMonThuEnabled,
-      fastingAshuraArafahEnabled,
-      showFastingStatsInRecord,
       ambientStandbyAutoLandscape,
       postPrayerCheckinEnabled,
       postPrayerCheckinMinutes,
@@ -1024,12 +889,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         localStorage.removeItem('remote_api_base_url');
       }
     }
-    saveFastingPreferences({
-      whiteDaysEnabled: fastingWhiteDaysEnabled,
-      monThuEnabled: fastingMonThuEnabled,
-      ashuraArafahEnabled: fastingAshuraArafahEnabled,
-      showFastingStatsInRecord,
-    });
     adhanPlayer.setAutoDua(autoDua, selectedDuaReciter);
     onClose();
   };
@@ -1612,600 +1471,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     </div>
   );
 
-  const renderAdhkarSettingsSection = () => {
-    const morningPresets = [
-      {
-        id: 'after_fajr',
-        label: 'بعد الفجر بـ ١٥ د',
-        time: shiftTime24(prayerTimes?.fajr, 15, '05:30'),
-      },
-      {
-        id: 'at_sunrise',
-        label: 'عند الشروق',
-        time: shiftTime24(prayerTimes?.sunrise, 0, '06:15'),
-      },
-      {
-        id: 'after_sunrise',
-        label: 'بعد الشروق بـ ١٥ د',
-        time: shiftTime24(prayerTimes?.sunrise, 15, '06:30'),
-      },
-      {
-        id: 'default_morning',
-        label: '٠٦:٠٠ ص (افتراضي)',
-        time: '06:00',
-      },
-    ];
-
-    const eveningPresets = [
-      {
-        id: 'after_asr',
-        label: 'بعد العصر بـ ٣٠ د',
-        time: shiftTime24(prayerTimes?.asr, 30, '15:45'),
-      },
-      {
-        id: 'before_maghrib',
-        label: 'قبل المغرب بـ ٣٠ د',
-        time: shiftTime24(prayerTimes?.maghrib, -30, '17:00'),
-      },
-      {
-        id: 'at_maghrib',
-        label: 'عند المغرب',
-        time: shiftTime24(prayerTimes?.maghrib, 0, '17:30'),
-      },
-      {
-        id: 'default_evening',
-        label: '٠٥:٠٠ م (افتراضي)',
-        time: '17:00',
-      },
-    ];
-
-    const morningSources = getAdhkarSourcesForPeriod('morning', true);
-    const eveningSources = getAdhkarSourcesForPeriod('evening', true);
-    const currentMorningReciterLabel = getAdhkarSourceLabel(selectedMorningAdhkarReciter, 'morning');
-    const currentEveningReciterLabel = getAdhkarSourceLabel(selectedEveningAdhkarReciter, 'evening');
-    const gallerySources = adhkarGalleryPeriodTab === 'evening' ? eveningSources : morningSources;
-    const activeGalleryReciter =
-      adhkarGalleryPeriodTab === 'evening'
-        ? selectedEveningAdhkarReciter
-        : selectedMorningAdhkarReciter;
-    const isMorningPlaying =
-      (playerState === 'playing' || playerState === 'loading') &&
-      activeAudioType === 'adhkar' &&
-      previewingAdhkarPeriod === 'morning';
-    const isEveningPlaying =
-      (playerState === 'playing' || playerState === 'loading') &&
-      activeAudioType === 'adhkar' &&
-      previewingAdhkarPeriod === 'evening';
-
-    return (
-      <div className="space-y-6 w-full max-w-full overflow-x-hidden text-right" dir="rtl">
-        {/* Header Card */}
-        <div className="p-5 md:p-6 rounded-3xl bg-gradient-to-br from-[#062d24] via-[#041d18] to-[#02100d] border-2 border-[#e5b869]/50 shadow-xl space-y-5">
-          <div className="flex items-center justify-between flex-wrap gap-3">
-            <div className="flex items-center gap-3">
-              <div className="w-12 h-12 rounded-2xl bg-gradient-to-br from-[#fbbf24] to-[#d97706] flex items-center justify-center text-slate-950 shadow-lg shrink-0">
-                <BookOpen className="w-6 h-6" />
-              </div>
-              <div>
-                <h4 className="text-xl font-bold font-amiri text-[#fbbf24]">
-                  ❖ مواعيد وإعدادات أذكار الصباح والمساء ❖
-                </h4>
-                <p className="text-xs text-slate-300">
-                  اضبط توقيت أذكار الصباح والمساء واختر قارئاً مستقلاً لكل وقت وسلوك التشغيل التلقائي
-                </p>
-              </div>
-            </div>
-
-            <button
-              type="button"
-              onClick={() => {
-                setMorningAdhkarEnabled(true);
-                setEveningAdhkarEnabled(true);
-                setMorningTime('06:00');
-                setEveningTime('17:00');
-                setAdhkarAutoPlayAudio(true);
-                setSelectedMorningAdhkarReciter('alafasy_adhkar');
-                setSelectedEveningAdhkarReciter('alafasy_adhkar');
-                setSelectedShortAdhkarSheikh('rotate');
-                onUpdateSettings({
-                  morningAdhkarEnabled: true,
-                  eveningAdhkarEnabled: true,
-                  morningAdhkarTime: '06:00',
-                  eveningAdhkarTime: '17:00',
-                  adhkarAutoPlayAudio: true,
-                  adhkarReciter: 'alafasy_adhkar',
-                  morningAdhkarReciter: 'alafasy_adhkar',
-                  eveningAdhkarReciter: 'alafasy_adhkar',
-                  adhkarShortSheikh: 'rotate',
-                });
-              }}
-              className="px-3.5 py-2 rounded-xl bg-[#052921] border border-[#e5b869]/35 text-[#fbbf24] hover:bg-[#07382e] text-xs font-bold flex items-center gap-1.5 transition-all"
-            >
-              <RotateCcw className="w-3.5 h-3.5" />
-              <span>استعادة الافتراضي</span>
-            </button>
-          </div>
-
-          {adhkarErrorMsg && (
-            <div className="p-3 rounded-xl bg-amber-950/70 border border-amber-500/40 text-amber-200 text-xs text-right">
-              {adhkarErrorMsg}
-            </div>
-          )}
-
-          {/* Morning & Evening Schedule Grid */}
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            {/* Morning Adhkar Card */}
-            <div className="p-4 sm:p-5 rounded-2xl bg-[#031713]/90 border border-[#e5b869]/35 space-y-4">
-              <div className="flex items-center justify-between gap-3">
-                <div className="flex items-center gap-2.5">
-                  <div className="w-9 h-9 rounded-xl bg-amber-500/15 border border-amber-400/40 flex items-center justify-center text-[#fbbf24] shrink-0">
-                    <Sunrise className="w-5 h-5" />
-                  </div>
-                  <div>
-                    <h5 className="text-base font-bold text-[#fbbf24] font-amiri">أذكار الصباح</h5>
-                    <span className="text-[11px] text-slate-400">
-                      {morningAdhkarEnabled ? `مفعّلة · ${formatTime12Ar(morningTime)}` : 'متوقفة مؤقتاً'}
-                    </span>
-                  </div>
-                </div>
-
-                <button
-                  type="button"
-                  role="switch"
-                  aria-checked={morningAdhkarEnabled}
-                  onClick={() => {
-                    const next = !morningAdhkarEnabled;
-                    setMorningAdhkarEnabled(next);
-                    onUpdateSettings({ morningAdhkarEnabled: next });
-                  }}
-                  className={`relative w-12 h-7 rounded-full transition-colors shrink-0 border ${
-                    morningAdhkarEnabled
-                      ? 'bg-[#10B981] border-emerald-400'
-                      : 'bg-slate-800 border-slate-600'
-                  }`}
-                >
-                  <span
-                    className={`absolute top-0.5 w-5 h-5 rounded-full bg-white shadow transition-transform ${
-                      morningAdhkarEnabled ? 'left-1' : 'right-1'
-                    }`}
-                  />
-                </button>
-              </div>
-
-              <div className={`space-y-3 transition-opacity ${morningAdhkarEnabled ? 'opacity-100' : 'opacity-50 pointer-events-none'}`}>
-                <label className="block space-y-1.5">
-                  <span className="text-xs font-bold text-slate-200 flex items-center justify-between">
-                    <span>وقت التنبيه والتشغيل الصباحي:</span>
-                    <span className="font-mono text-[#fbbf24]">{formatTime12Ar(morningTime)}</span>
-                  </span>
-                  <input
-                    type="time"
-                    dir="ltr"
-                    value={morningTime}
-                    onChange={(e) => {
-                      const val = e.target.value || '06:00';
-                      setMorningTime(val);
-                      onUpdateSettings({ morningAdhkarTime: val });
-                    }}
-                    className="w-full min-h-[44px] bg-[#02100d] border border-[#e5b869]/40 rounded-xl px-4 py-2 text-sm font-mono font-bold text-white focus:outline-none focus:border-[#fbbf24]"
-                  />
-                </label>
-
-                {/* Smart Sunnah Presets */}
-                <div className="space-y-1.5">
-                  <div className="text-[11px] font-bold text-[#e5b869]">اختصارات سريعة حسب مواقيت اليوم:</div>
-                  <div className="grid grid-cols-2 gap-1.5">
-                    {morningPresets.map((preset) => {
-                      const active = morningTime === preset.time;
-                      return (
-                        <button
-                          key={preset.id}
-                          type="button"
-                          onClick={() => {
-                            setMorningTime(preset.time);
-                            onUpdateSettings({ morningAdhkarTime: preset.time });
-                          }}
-                          className={`px-2.5 py-2 rounded-xl border text-[11px] font-bold transition-all text-right flex items-center justify-between gap-1 ${
-                            active
-                              ? 'bg-[#073f34] border-[#fbbf24] text-[#fbbf24]'
-                              : 'bg-[#02100d] border-[#e5b869]/20 text-slate-300 hover:border-[#e5b869]/50'
-                          }`}
-                        >
-                          <span className="truncate">{preset.label}</span>
-                          <span className="font-mono text-[10px] opacity-80 shrink-0">{preset.time}</span>
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-
-                {/* Morning Sheikh Selector */}
-                <label className="block space-y-1.5">
-                  <span className="text-[11px] font-bold text-[#e5b869] block">
-                    الشيخ القارئ لأذكار الصباح:
-                  </span>
-                  <select
-                    value={selectedMorningAdhkarReciter}
-                    onChange={(e) => {
-                      const val = resolveValidAdhkarReciterForPeriod(e.target.value, 'morning', true);
-                      setSelectedMorningAdhkarReciter(val);
-                      onUpdateSettings({ morningAdhkarReciter: val });
-                    }}
-                    className="w-full min-h-[44px] bg-[#02100d] border border-[#e5b869]/35 rounded-xl px-3 py-2 text-xs text-slate-100 font-semibold focus:outline-none focus:border-[#fbbf24] text-right cursor-pointer"
-                  >
-                    {morningSources.map((src) => (
-                      <option key={src.id} value={src.id}>
-                        {src.morningLabelAr || src.nameAr}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-
-                <div className="flex flex-col sm:flex-row gap-2">
-                  <button
-                    type="button"
-                    onClick={() => handleToggleAdhkarPreview('morning', selectedMorningAdhkarReciter)}
-                    className={`flex-1 min-h-[44px] px-3 py-2 rounded-xl border text-xs font-bold flex items-center justify-center gap-2 transition-all ${
-                      isMorningPlaying
-                        ? 'bg-rose-600 border-rose-500 text-white'
-                        : 'bg-[#052921] border-[#e5b869]/40 text-[#fbbf24] hover:bg-[#07382e]'
-                    }`}
-                  >
-                    {isMorningPlaying ? (
-                      <>
-                        <Square className="w-3.5 h-3.5 fill-current" />
-                        <span>إيقاف تلاوة أذكار الصباح</span>
-                      </>
-                    ) : (
-                      <>
-                        <Play className="w-3.5 h-3.5 fill-current" />
-                        <span>استماع وتجربة أذكار الصباح</span>
-                      </>
-                    )}
-                  </button>
-
-                  {onOpenScheduledAdhkarModal && (
-                    <button
-                      type="button"
-                      onClick={() => onOpenScheduledAdhkarModal('morning')}
-                      className="min-h-[44px] px-3 py-2 rounded-xl border border-[#fbbf24]/50 bg-[#07382e] hover:bg-[#0a4a3d] text-[#fbbf24] text-xs font-bold flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap shrink-0"
-                    >
-                      <Sparkles className="w-3.5 h-3.5 shrink-0" />
-                      <span>معاينة النافذة</span>
-                    </button>
-                  )}
-                </div>
-              </div>
-            </div>
-
-            {/* Evening Adhkar Card */}
-            <div className="p-4 sm:p-5 rounded-2xl bg-[#031713]/90 border border-[#e5b869]/35 space-y-4">
-              <div className="flex items-center justify-between gap-3">
-                <div className="flex items-center gap-2.5">
-                  <div className="w-9 h-9 rounded-xl bg-indigo-500/15 border border-sky-400/40 flex items-center justify-center text-sky-300 shrink-0">
-                    <Moon className="w-5 h-5" />
-                  </div>
-                  <div>
-                    <h5 className="text-base font-bold text-[#fbbf24] font-amiri">أذكار المساء</h5>
-                    <span className="text-[11px] text-slate-400">
-                      {eveningAdhkarEnabled ? `مفعّلة · ${formatTime12Ar(eveningTime)}` : 'متوقفة مؤقتاً'}
-                    </span>
-                  </div>
-                </div>
-
-                <button
-                  type="button"
-                  role="switch"
-                  aria-checked={eveningAdhkarEnabled}
-                  onClick={() => {
-                    const next = !eveningAdhkarEnabled;
-                    setEveningAdhkarEnabled(next);
-                    onUpdateSettings({ eveningAdhkarEnabled: next });
-                  }}
-                  className={`relative w-12 h-7 rounded-full transition-colors shrink-0 border ${
-                    eveningAdhkarEnabled
-                      ? 'bg-[#10B981] border-emerald-400'
-                      : 'bg-slate-800 border-slate-600'
-                  }`}
-                >
-                  <span
-                    className={`absolute top-0.5 w-5 h-5 rounded-full bg-white shadow transition-transform ${
-                      eveningAdhkarEnabled ? 'left-1' : 'right-1'
-                    }`}
-                  />
-                </button>
-              </div>
-
-              <div className={`space-y-3 transition-opacity ${eveningAdhkarEnabled ? 'opacity-100' : 'opacity-50 pointer-events-none'}`}>
-                <label className="block space-y-1.5">
-                  <span className="text-xs font-bold text-slate-200 flex items-center justify-between">
-                    <span>وقت التنبيه والتشغيل المسائي:</span>
-                    <span className="font-mono text-[#fbbf24]">{formatTime12Ar(eveningTime)}</span>
-                  </span>
-                  <input
-                    type="time"
-                    dir="ltr"
-                    value={eveningTime}
-                    onChange={(e) => {
-                      const val = e.target.value || '17:00';
-                      setEveningTime(val);
-                      onUpdateSettings({ eveningAdhkarTime: val });
-                    }}
-                    className="w-full min-h-[44px] bg-[#02100d] border border-[#e5b869]/40 rounded-xl px-4 py-2 text-sm font-mono font-bold text-white focus:outline-none focus:border-[#fbbf24]"
-                  />
-                </label>
-
-                {/* Smart Sunnah Presets */}
-                <div className="space-y-1.5">
-                  <div className="text-[11px] font-bold text-[#e5b869]">اختصارات سريعة حسب مواقيت اليوم:</div>
-                  <div className="grid grid-cols-2 gap-1.5">
-                    {eveningPresets.map((preset) => {
-                      const active = eveningTime === preset.time;
-                      return (
-                        <button
-                          key={preset.id}
-                          type="button"
-                          onClick={() => {
-                            setEveningTime(preset.time);
-                            onUpdateSettings({ eveningAdhkarTime: preset.time });
-                          }}
-                          className={`px-2.5 py-2 rounded-xl border text-[11px] font-bold transition-all text-right flex items-center justify-between gap-1 ${
-                            active
-                              ? 'bg-[#073f34] border-[#fbbf24] text-[#fbbf24]'
-                              : 'bg-[#02100d] border-[#e5b869]/20 text-slate-300 hover:border-[#e5b869]/50'
-                          }`}
-                        >
-                          <span className="truncate">{preset.label}</span>
-                          <span className="font-mono text-[10px] opacity-80 shrink-0">{preset.time}</span>
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-
-                {/* Evening Sheikh Selector */}
-                <label className="block space-y-1.5">
-                  <span className="text-[11px] font-bold text-sky-300 block">
-                    الشيخ القارئ لأذكار المساء:
-                  </span>
-                  <select
-                    value={selectedEveningAdhkarReciter}
-                    onChange={(e) => {
-                      const val = resolveValidAdhkarReciterForPeriod(e.target.value, 'evening', true);
-                      setSelectedEveningAdhkarReciter(val);
-                      onUpdateSettings({ eveningAdhkarReciter: val });
-                    }}
-                    className="w-full min-h-[44px] bg-[#02100d] border border-[#e5b869]/35 rounded-xl px-3 py-2 text-xs text-slate-100 font-semibold focus:outline-none focus:border-[#fbbf24] text-right cursor-pointer"
-                  >
-                    {eveningSources.map((src) => (
-                      <option key={src.id} value={src.id}>
-                        {src.eveningLabelAr || src.nameAr}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-
-                <div className="flex flex-col sm:flex-row gap-2">
-                  <button
-                    type="button"
-                    onClick={() => handleToggleAdhkarPreview('evening', selectedEveningAdhkarReciter)}
-                    className={`flex-1 min-h-[44px] px-3 py-2 rounded-xl border text-xs font-bold flex items-center justify-center gap-2 transition-all ${
-                      isEveningPlaying
-                        ? 'bg-rose-600 border-rose-500 text-white'
-                        : 'bg-[#052921] border-[#e5b869]/40 text-[#fbbf24] hover:bg-[#07382e]'
-                    }`}
-                  >
-                    {isEveningPlaying ? (
-                      <>
-                        <Square className="w-3.5 h-3.5 fill-current" />
-                        <span>إيقاف تلاوة أذكار المساء</span>
-                      </>
-                    ) : (
-                      <>
-                        <Play className="w-3.5 h-3.5 fill-current" />
-                        <span>استماع وتجربة أذكار المساء</span>
-                      </>
-                    )}
-                  </button>
-
-                  {onOpenScheduledAdhkarModal && (
-                    <button
-                      type="button"
-                      onClick={() => onOpenScheduledAdhkarModal('evening')}
-                      className="min-h-[44px] px-3 py-2 rounded-xl border border-sky-400/50 bg-[#072b38] hover:bg-[#0b3c4d] text-sky-200 text-xs font-bold flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap shrink-0"
-                    >
-                      <Sparkles className="w-3.5 h-3.5 shrink-0" />
-                      <span>معاينة النافذة</span>
-                    </button>
-                  )}
-                </div>
-              </div>
-            </div>
-          </div>
-
-          {/* Auto-play audio behavior toggle */}
-          <div className="flex items-center justify-between gap-4 p-4 rounded-2xl bg-[#031713]/90 border border-[#e5b869]/30">
-            <div className="space-y-0.5 text-right">
-              <div className="text-xs sm:text-sm font-bold text-white">
-                تشغيل التلاوة الصوتية تلقائياً عند حلول وقت الأذكار
-              </div>
-              <div className="text-[11px] text-slate-400">
-                عند الإيقاف، يظهر إشعار وبطاقة تنبيه فقط في الموعد المحدد دون تشغيل الصوت تلقائياً
-              </div>
-            </div>
-            <button
-              type="button"
-              role="switch"
-              aria-checked={adhkarAutoPlayAudio}
-              onClick={() => {
-                const next = !adhkarAutoPlayAudio;
-                setAdhkarAutoPlayAudio(next);
-                onUpdateSettings({ adhkarAutoPlayAudio: next });
-              }}
-              className={`relative w-12 h-7 rounded-full transition-colors shrink-0 border ${
-                adhkarAutoPlayAudio
-                  ? 'bg-[#10B981] border-emerald-400'
-                  : 'bg-slate-800 border-slate-600'
-              }`}
-            >
-              <span
-                className={`absolute top-0.5 w-5 h-5 rounded-full bg-white shadow transition-transform ${
-                  adhkarAutoPlayAudio ? 'left-1' : 'right-1'
-                }`}
-              />
-            </button>
-          </div>
-
-          {/* Full Wird Reciter Selection — Dedicated Morning & Evening Sheikh Catalogs */}
-          <div className="p-4 sm:p-5 rounded-2xl bg-[#031713]/90 border border-[#e5b869]/35 space-y-4">
-            <div className="flex items-center justify-between flex-wrap gap-2">
-              <div className="space-y-1">
-                <h5 className="text-sm sm:text-base font-bold text-[#fbbf24] font-amiri">
-                  شيوخ وِرد أذكار الصباح والمساء (اختيار مستقل لكل وقت)
-                </h5>
-                <div className="text-[11px] text-slate-400 flex flex-wrap items-center gap-x-2 gap-y-0.5">
-                  <span>
-                    الصباح: <strong className="text-emerald-300">{currentMorningReciterLabel}</strong>
-                  </span>
-                  <span aria-hidden="true" className="text-[#e5b869]/50">
-                    ·
-                  </span>
-                  <span>
-                    المساء: <strong className="text-sky-300">{currentEveningReciterLabel}</strong>
-                  </span>
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={() => handleToggleAdhkarPreview(adhkarGalleryPeriodTab, activeGalleryReciter)}
-                className={`min-h-[44px] px-3.5 py-2 rounded-xl border text-xs font-bold flex items-center gap-1.5 transition-all whitespace-nowrap shrink-0 ${
-                  (playerState === 'playing' || playerState === 'loading') &&
-                  activeAudioType === 'adhkar' &&
-                  previewingAdhkarPeriod === adhkarGalleryPeriodTab
-                    ? 'bg-rose-600 border-rose-500 text-white'
-                    : 'bg-[#052921] border-[#e5b869]/40 text-[#fbbf24] hover:bg-[#07382e]'
-                }`}
-              >
-                {(playerState === 'playing' || playerState === 'loading') &&
-                activeAudioType === 'adhkar' &&
-                previewingAdhkarPeriod === adhkarGalleryPeriodTab ? (
-                  <>
-                    <Square className="w-3.5 h-3.5 fill-current shrink-0" />
-                    <span>إيقاف المعاينة</span>
-                  </>
-                ) : (
-                  <>
-                    <Play className="w-3.5 h-3.5 fill-current shrink-0" />
-                    <span>
-                      {adhkarGalleryPeriodTab === 'evening'
-                        ? 'معاينة شيخ المساء'
-                        : 'معاينة شيخ الصباح'}
-                    </span>
-                  </>
-                )}
-              </button>
-            </div>
-
-            {/* Dedicated 2-Tab Switcher: Morning vs Evening Sheikhs */}
-            <div className="grid grid-cols-2 gap-1.5 bg-[#02100d] p-1.5 rounded-2xl border border-[#e5b869]/25">
-              <button
-                type="button"
-                onClick={() => setAdhkarGalleryPeriodTab('morning')}
-                className={`min-h-[44px] px-3 py-2 rounded-xl text-xs font-bold transition-all flex items-center justify-center gap-2 whitespace-nowrap shrink-0 cursor-pointer ${
-                  adhkarGalleryPeriodTab === 'morning'
-                    ? 'bg-gradient-to-l from-[#fbbf24] to-[#d97706] text-slate-950 font-extrabold shadow-sm'
-                    : 'text-slate-300 hover:text-white hover:bg-white/5'
-                }`}
-              >
-                <Sunrise className="w-4 h-4 shrink-0" />
-                <span>شيوخ أذكار الصباح</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setAdhkarGalleryPeriodTab('evening')}
-                className={`min-h-[44px] px-3 py-2 rounded-xl text-xs font-bold transition-all flex items-center justify-center gap-2 whitespace-nowrap shrink-0 cursor-pointer ${
-                  adhkarGalleryPeriodTab === 'evening'
-                    ? 'bg-gradient-to-l from-[#10B981] to-[#059669] text-slate-950 font-extrabold shadow-sm'
-                    : 'text-slate-300 hover:text-white hover:bg-white/5'
-                }`}
-              >
-                <Moon className="w-4 h-4 shrink-0" />
-                <span>شيوخ أذكار المساء</span>
-              </button>
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-              {gallerySources.map((reciter) => {
-                const isSelected = activeGalleryReciter === reciter.id;
-                const displayName =
-                  adhkarGalleryPeriodTab === 'evening'
-                    ? reciter.eveningLabelAr || reciter.nameAr
-                    : reciter.morningLabelAr || reciter.nameAr;
-                return (
-                  <button
-                    key={`${adhkarGalleryPeriodTab}-${reciter.id}`}
-                    type="button"
-                    onClick={() => {
-                      if (adhkarGalleryPeriodTab === 'evening') {
-                        setSelectedEveningAdhkarReciter(reciter.id);
-                        onUpdateSettings({ eveningAdhkarReciter: reciter.id });
-                      } else {
-                        setSelectedMorningAdhkarReciter(reciter.id);
-                        onUpdateSettings({ morningAdhkarReciter: reciter.id });
-                      }
-                    }}
-                    className={`min-h-[48px] p-3 rounded-xl border text-right transition-all flex items-center justify-between gap-2.5 ${
-                      isSelected
-                        ? 'bg-gradient-to-br from-[#073f34] to-[#03221c] border-[#fbbf24] ring-1 ring-[#e5b869]/40'
-                        : 'bg-[#02100d] border-[#e5b869]/20 hover:border-[#e5b869]/55'
-                    }`}
-                  >
-                    <span className="text-xs font-bold text-slate-100 leading-snug">{displayName}</span>
-                    <span
-                      className={`w-4 h-4 rounded-full border flex items-center justify-center shrink-0 ${
-                        isSelected ? 'border-[#fbbf24] bg-[#fbbf24]/25' : 'border-slate-600'
-                      }`}
-                    >
-                      {isSelected && <span className="w-2 h-2 rounded-full bg-[#fbbf24]" />}
-                    </span>
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-
-          {/* Short Clips Sheikh Selection */}
-          <div className="p-4 sm:p-5 rounded-2xl bg-[#031713]/90 border border-[#e5b869]/30 space-y-2.5">
-            <label className="block space-y-1.5">
-              <span className="text-xs sm:text-sm font-bold text-[#fbbf24] font-amiri block">
-                الشيخ الافتراضي لمقاطع الأذكار القصيرة (في تبويب الأذكار):
-              </span>
-              <select
-                value={selectedShortAdhkarSheikh}
-                onChange={(e) => {
-                  const val = e.target.value as ShortAdhkarSheikhId;
-                  setSelectedShortAdhkarSheikh(val);
-                  if (typeof window !== 'undefined') {
-                    localStorage.setItem('adhkar_short_sheikh', val);
-                  }
-                  onUpdateSettings({ adhkarShortSheikh: val });
-                }}
-                className="w-full bg-[#02100d] border border-[#e5b869]/35 rounded-xl px-4 py-3 text-xs sm:text-sm text-slate-100 focus:outline-none focus:border-[#fbbf24] text-right"
-              >
-                {SHORT_ADHKAR_SHEIKHS.map((sh) => (
-                  <option key={sh.id} value={sh.id}>
-                    {sh.nameAr} — {sh.subtitleAr}
-                  </option>
-                ))}
-              </select>
-            </label>
-          </div>
-        </div>
-      </div>
-    );
-  };
-
   return (
     <div
       className="fixed inset-0 z-[70] flex items-center justify-center p-2.5 sm:p-4 md:p-6 bg-slate-950/85 backdrop-blur-md"
@@ -2337,21 +1602,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             </button>
             <button
               ref={(el) => {
-                tabButtonRefs.current.adhkar = el;
-              }}
-              type="button"
-              onClick={(e) => handleSelectSettingsTab('adhkar', e.currentTarget)}
-              className={`px-3.5 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 whitespace-nowrap shrink-0 ${
-                activeSettingsTab === 'adhkar'
-                  ? 'bg-gradient-to-r from-[#fbbf24] via-[#e5b869] to-emerald-400 text-slate-950 shadow'
-                  : 'bg-[#041d17]/70 border border-[#e5b869]/20 text-slate-300 hover:text-[#fbbf24]'
-              }`}
-            >
-              <BookOpen className="w-3.5 h-3.5" />
-              <span>أذكار الصباح والمساء</span>
-            </button>
-            <button
-              ref={(el) => {
                 tabButtonRefs.current.themes = el;
               }}
               type="button"
@@ -2378,21 +1628,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               }`}
             >
               محاكاة التنبيهات والأصوات
-            </button>
-            <button
-              ref={(el) => {
-                tabButtonRefs.current.fasting = el;
-              }}
-              type="button"
-              onClick={(e) => handleSelectSettingsTab('fasting', e.currentTarget)}
-              className={`px-3.5 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 whitespace-nowrap shrink-0 ${
-                activeSettingsTab === 'fasting'
-                  ? 'bg-gradient-to-r from-[#fbbf24] via-[#e5b869] to-emerald-400 text-slate-950 shadow'
-                  : 'bg-[#041d17]/70 border border-[#e5b869]/20 text-slate-300 hover:text-[#fbbf24]'
-              }`}
-            >
-              <Moon className="w-3.5 h-3.5" />
-              <span>الصيام والتطوع</span>
             </button>
             <button
               ref={(el) => {
@@ -2443,8 +1678,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   settings.calculationMethod,
                   settings.asrMethod
                 );
-              const resolvedEffectiveTimes = prayerTimes || resolvedBaseTimes;
-
               return (
                 <div className="space-y-6 w-full">
                   <PrayerTimesControlPage
@@ -2457,22 +1690,14 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       if (partial.fajrAdhanReciter) setSelectedFajrReciter(partial.fajrAdhanReciter);
                       onUpdateSettings(partial);
                     }}
-                  />
-
-                  <DuhaSunriseSection
-                    sunriseTime={resolvedEffectiveTimes.sunrise}
-                    dhuhrTime={resolvedEffectiveTimes.dhuhr}
-                    settings={settings}
-                    onUpdateSettings={onUpdateSettings}
-                    onOpenSurah={(surah, contextLabel) =>
-                      setDuhaSelectedSurah({ surah, prayerNameAr: contextLabel })
-                    }
+                    onOpenDuhaSection={() => {
+                      onClose();
+                      onOpenDuhaSection?.();
+                    }}
                   />
                 </div>
               );
             })()
-          ) : activeSettingsTab === 'adhkar' ? (
-            renderAdhkarSettingsSection()
           ) : activeSettingsTab === 'iqama' ? (
             <div className="space-y-6 w-full max-w-full overflow-x-hidden">
               {/* 1. Per-Prayer Iqama Duration Table */}
@@ -3244,172 +2469,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 );
               })()}
             </div>
-          ) : activeSettingsTab === 'fasting' ? (
-            <div className="space-y-6 w-full max-w-full overflow-x-hidden">
-              <div className="p-6 rounded-3xl bg-gradient-to-br from-[#062d24] via-[#041d18] to-[#02100d] border-2 border-[#e5b869]/50 shadow-xl space-y-6 text-right">
-                <div className="flex items-center justify-between flex-wrap gap-3">
-                  <div className="flex items-center gap-3">
-                    <div className="w-12 h-12 rounded-2xl bg-gradient-to-br from-[#fbbf24] to-[#d97706] flex items-center justify-center text-slate-950 shadow-lg shrink-0">
-                      <Moon className="w-6 h-6" />
-                    </div>
-                    <div>
-                      <h4 className="text-xl font-bold font-amiri text-[#fbbf24]">
-                        ❖ الصيام والتطوع ❖
-                      </h4>
-                      <p className="text-xs text-slate-300">
-                        تخصيص التنبيهات التلقائية لمواسم صيام التطوع وعرض عداد أيام الصيام المنجزة في الإحصائيات
-                      </p>
-                    </div>
-                  </div>
-                  <div className="px-4 py-2 rounded-xl bg-[#111C18] border border-[#D4AF37]/40 text-xs text-[#F3CA63] font-bold">
-                    أيام الصيام المنجزة: <span className="font-mono tabular-nums text-white">{countCompletedFastingDays()}</span> يوم
-                  </div>
-                </div>
-
-                {/* Today Fasting Status & Toggle */}
-                {(() => {
-                  const fastingInfo = evaluateFastingCalculator(prayerTimes?.fajr, prayerTimes?.maghrib, new Date(), {
-                    whiteDaysEnabled: fastingWhiteDaysEnabled,
-                    monThuEnabled: fastingMonThuEnabled,
-                    ashuraArafahEnabled: fastingAshuraArafahEnabled,
-                  });
-
-                  return (
-                    <div className="p-5 rounded-2xl bg-[#031713]/90 border border-[#e5b869]/40 space-y-4">
-                      <div className="flex items-center justify-between flex-wrap gap-3">
-                        <div>
-                          <h5 className="font-bold text-sm text-[#fbbf24] flex items-center gap-1.5">
-                            <span>حالة صيام اليوم</span>
-                            <Sparkles className="w-4 h-4 text-emerald-400" />
-                          </h5>
-                          <p className="text-xs text-slate-300 mt-1">
-                            {fastingInfo.reminderMessage || `المناسبة الحالية: ${fastingInfo.occasionTitle}`}
-                          </p>
-                        </div>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            const next = !fastingIntentDraft;
-                            setFastingIntentDraft(next);
-                            saveFastingIntent(next);
-                          }}
-                          className={`min-h-[44px] px-5 py-2.5 rounded-xl font-bold text-xs transition-all flex items-center gap-2 ${
-                            fastingIntentDraft
-                              ? 'bg-emerald-600 text-white shadow-[0_0_16px_rgba(16,185,129,0.5)]'
-                              : 'bg-gradient-to-r from-[#fbbf24] to-[#d97706] text-slate-950 hover:brightness-105'
-                          }`}
-                        >
-                          {fastingIntentDraft ? (
-                            <>
-                              <span>تم تفعيل نية الصيام ✓</span>
-                              <Check className="w-4 h-4 stroke-[3]" />
-                            </>
-                          ) : (
-                            <span>نويت صيام اليوم ✓</span>
-                          )}
-                        </button>
-                      </div>
-
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2 border-t border-[#e5b869]/20 text-xs">
-                        <div className="p-3 rounded-xl bg-[#02100d] border border-[#e5b869]/20 text-slate-200">
-                          <span className="text-[#e5b869] block font-bold mb-1">وقت السحور والإمساك المقترح</span>
-                          <span className="font-mono tabular-nums text-emerald-300 text-sm font-bold">{fastingInfo.suhoorTimeStr}</span>
-                        </div>
-                        <div className="p-3 rounded-xl bg-[#02100d] border border-[#e5b869]/20 text-slate-200">
-                          <span className="text-[#e5b869] block font-bold mb-1">وقت الإفطار (أذان المغرب)</span>
-                          <span className="font-mono tabular-nums text-[#fbbf24] text-sm font-bold">{prayerTimes?.maghrib || '17:59'}</span>
-                        </div>
-                      </div>
-                    </div>
-                  );
-                })()}
-
-                {/* Automatic Fasting Alerts Controls */}
-                <div className="p-5 rounded-2xl bg-[#031713]/90 border border-[#e5b869]/35 space-y-3">
-                  <h5 className="font-bold text-sm text-[#fbbf24] mb-1">
-                    ❖ تفعيل / تعطيل التنبيهات التلقائية لمواسم الصيام ❖
-                  </h5>
-
-                  {[
-                    {
-                      id: 'white_days',
-                      title: 'التنبيهات التلقائية للأيام البيض (١٣، ١٤، ١٥ هجري)',
-                      desc: 'تذكير يظهر في الصفحة الرئيسية بدءاً من مساء يوم ١٢ من كل شهر هجري',
-                      checked: fastingWhiteDaysEnabled,
-                      onToggle: () => {
-                        const next = !fastingWhiteDaysEnabled;
-                        setFastingWhiteDaysEnabled(next);
-                        saveFastingPreferences({ whiteDaysEnabled: next });
-                        onUpdateSettings({ fastingWhiteDaysEnabled: next });
-                      },
-                    },
-                    {
-                      id: 'mon_thu',
-                      title: 'التنبيهات التلقائية لصيام الإثنين والخميس',
-                      desc: 'تذكير استباقي بدءاً من مساء يومي الأحد والأربعاء وطوال يومي الإثنين والخميس',
-                      checked: fastingMonThuEnabled,
-                      onToggle: () => {
-                        const next = !fastingMonThuEnabled;
-                        setFastingMonThuEnabled(next);
-                        saveFastingPreferences({ monThuEnabled: next });
-                        onUpdateSettings({ fastingMonThuEnabled: next });
-                      },
-                    },
-                    {
-                      id: 'ashura_arafah',
-                      title: 'التنبيهات التلقائية ليوم عاشوراء وعرفة وست من شوال',
-                      desc: 'يشمل يوم عرفة (٩ ذو الحجة)، وتاسوعاء وعاشوراء (٩-١٠ محرم)، والست من شوال',
-                      checked: fastingAshuraArafahEnabled,
-                      onToggle: () => {
-                        const next = !fastingAshuraArafahEnabled;
-                        setFastingAshuraArafahEnabled(next);
-                        saveFastingPreferences({ ashuraArafahEnabled: next });
-                        onUpdateSettings({ fastingAshuraArafahEnabled: next });
-                      },
-                    },
-                    {
-                      id: 'show_stats',
-                      title: 'عرض عداد «أيام الصيام المنجزة» في لوحة الإحصائيات',
-                      desc: 'إضافة بطاقة إجمالي أيام الصيام المنجزة داخل نافذة سِجلّ استقامة القلب',
-                      checked: showFastingStatsInRecord,
-                      onToggle: () => {
-                        const next = !showFastingStatsInRecord;
-                        setShowFastingStatsInRecord(next);
-                        saveFastingPreferences({ showFastingStatsInRecord: next });
-                        onUpdateSettings({ showFastingStatsInRecord: next });
-                      },
-                    },
-                  ].map((item) => (
-                    <div
-                      key={item.id}
-                      className="flex items-center justify-between gap-4 p-3.5 rounded-xl bg-[#02100d] border border-[#e5b869]/20"
-                    >
-                      <div className="space-y-0.5 text-right">
-                        <div className="text-xs sm:text-sm font-bold text-slate-100">{item.title}</div>
-                        <div className="text-[11px] text-slate-400">{item.desc}</div>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={item.onToggle}
-                        role="switch"
-                        aria-checked={item.checked}
-                        className={`relative w-12 h-7 rounded-full transition-colors shrink-0 border ${
-                          item.checked
-                            ? 'bg-[#10B981] border-emerald-400'
-                            : 'bg-slate-800 border-slate-600'
-                        }`}
-                      >
-                        <span
-                          className={`absolute top-0.5 w-5 h-5 rounded-full bg-white shadow transition-transform ${
-                            item.checked ? 'left-1' : 'right-1'
-                          }`}
-                        />
-                      </button>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            </div>
           ) : activeSettingsTab === 'simulations' ? (
             <div className="space-y-6 w-full max-w-full overflow-x-hidden">
               <div className="p-6 rounded-3xl bg-gradient-to-br from-[#062d24] via-[#041d18] to-[#02100d] border-2 border-[#e5b869]/50 shadow-xl space-y-6 text-right">
@@ -3519,6 +2578,53 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       </button>
                     )}
                   </div>
+
+                  {/* 0.75. Duha & Sunrise Verses Alert Simulation */}
+                  {onPreviewDuhaAlert && (
+                    <div className="p-5 rounded-2xl bg-[#031713]/90 border border-[#e5b869]/30 space-y-3 flex flex-col justify-between sm:col-span-2">
+                      <div>
+                        <h5 className="font-bold text-sm text-[#fbbf24] flex items-center gap-1.5 justify-end">
+                          <span>معاينة تنبيه الشروق وصلاة الضحى (الآيات وتلاوة الشيوخ)</span>
+                          <Sun className="w-4 h-4 text-[#fbbf24]" />
+                        </h5>
+                        <p className="text-xs text-slate-300 leading-relaxed mt-1">
+                          تجربة نافذة التنبيه القرآني لوقت الشروق أو الإشراق أو ذروة الضحى بصوت الشيخ ناصر القطامي وياسر الدوسري ومشاري العفاسي.
+                        </p>
+                      </div>
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            onClose();
+                            onPreviewDuhaAlert('sunrise');
+                          }}
+                          className="min-h-[44px] px-3 py-2 rounded-xl bg-[#071E17] border border-[#e5b869]/40 text-[#fbbf24] hover:bg-[#0A2B20] font-bold text-xs transition-all"
+                        >
+                          معاينة تنبيه الشروق
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            onClose();
+                            onPreviewDuhaAlert('duha_ishraq');
+                          }}
+                          className="min-h-[44px] px-3 py-2 rounded-xl bg-[#071E17] border border-[#e5b869]/40 text-[#fbbf24] hover:bg-[#0A2B20] font-bold text-xs transition-all"
+                        >
+                          معاينة بداية الإشراق
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            onClose();
+                            onPreviewDuhaAlert('duha_peak');
+                          }}
+                          className="min-h-[44px] px-3 py-2 rounded-xl bg-[#071E17] border border-[#34D399]/40 text-[#34D399] hover:bg-[#0A2B20] font-bold text-xs transition-all"
+                        >
+                          معاينة ذروة الضحى
+                        </button>
+                      </div>
+                    </div>
+                  )}
 
                   {/* 1. Near Adhan Simulation (5 minutes left) */}
                   <div className="p-5 rounded-2xl bg-[#031713]/90 border border-[#e5b869]/30 space-y-3 flex flex-col justify-between">
@@ -3657,70 +2763,105 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   </div>
 
                   {/* 5. Morning & Evening Adhkar Test */}
-                  <div className="p-5 rounded-2xl bg-[#031713]/90 border border-[#e5b869]/30 space-y-3 flex flex-col justify-between">
-                    <div>
-                      <h5 className="font-bold text-sm text-[#fbbf24] flex items-center gap-1.5 justify-end">
-                        <span>اختبار صوت الأذكار (الصباح والمساء)</span>
-                        <BookOpen className="w-4 h-4 text-emerald-400" />
-                      </h5>
-                      <p className="text-xs text-slate-300 leading-relaxed mt-1">
-                        الصباح: {getAdhkarSourceLabel(selectedMorningAdhkarReciter, 'morning')} · المساء:{' '}
-                        {getAdhkarSourceLabel(selectedEveningAdhkarReciter, 'evening')}.
-                      </p>
-                    </div>
-                    <div className="grid grid-cols-2 gap-2">
-                      <button
-                        type="button"
-                        onClick={() => handleToggleAdhkarPreview('morning', selectedMorningAdhkarReciter)}
-                        className={`px-3 py-2.5 rounded-xl border font-bold text-xs shadow transition-all flex items-center justify-center gap-1.5 ${
-                          (playerState === 'playing' || playerState === 'loading') &&
-                          activeAudioType === 'adhkar' &&
-                          previewingAdhkarPeriod === 'morning'
-                            ? 'bg-rose-600 border-rose-500 text-white'
-                            : 'bg-[#05261f] border-[#e5b869]/40 text-[#fbbf24] hover:bg-[#07362c]'
-                        }`}
-                      >
-                        {(playerState === 'playing' || playerState === 'loading') &&
-                        activeAudioType === 'adhkar' &&
-                        previewingAdhkarPeriod === 'morning' ? (
-                          <>
-                            <Square className="w-3.5 h-3.5 fill-current" />
-                            <span>إيقاف الصباح</span>
-                          </>
-                        ) : (
-                          <>
-                            <Play className="w-3.5 h-3.5 fill-current" />
-                            <span>أذكار الصباح</span>
-                          </>
+                  {(() => {
+                    const simMorningReciter = resolveValidAdhkarReciterForPeriod(
+                      settings.morningAdhkarReciter || settings.adhkarReciter,
+                      'morning',
+                      true
+                    );
+                    const simEveningReciter = resolveValidAdhkarReciterForPeriod(
+                      settings.eveningAdhkarReciter || settings.adhkarReciter,
+                      'evening',
+                      true
+                    );
+                    return (
+                      <div className="p-5 rounded-2xl bg-[#031713]/90 border border-[#e5b869]/30 space-y-3 flex flex-col justify-between">
+                        <div>
+                          <h5 className="font-bold text-sm text-[#fbbf24] flex items-center gap-1.5 justify-end">
+                            <span>اختبار صوت الأذكار (الصباح والمساء)</span>
+                            <BookOpen className="w-4 h-4 text-emerald-400" />
+                          </h5>
+                          <p className="text-xs text-slate-300 leading-relaxed mt-1">
+                            الصباح: {getAdhkarSourceLabel(simMorningReciter, 'morning')} · المساء:{' '}
+                            {getAdhkarSourceLabel(simEveningReciter, 'evening')}.
+                          </p>
+                          {adhkarErrorMsg && (
+                            <p className="text-[11px] text-amber-300 mt-1">{adhkarErrorMsg}</p>
+                          )}
+                        </div>
+                        <div className="grid grid-cols-2 gap-2">
+                          <button
+                            type="button"
+                            onClick={() => handleToggleAdhkarPreview('morning', simMorningReciter)}
+                            className={`px-3 py-2.5 rounded-xl border font-bold text-xs shadow transition-all flex items-center justify-center gap-1.5 ${
+                              (playerState === 'playing' || playerState === 'loading') &&
+                              activeAudioType === 'adhkar' &&
+                              previewingAdhkarPeriod === 'morning'
+                                ? 'bg-rose-600 border-rose-500 text-white'
+                                : 'bg-[#05261f] border-[#e5b869]/40 text-[#fbbf24] hover:bg-[#07362c]'
+                            }`}
+                          >
+                            {(playerState === 'playing' || playerState === 'loading') &&
+                            activeAudioType === 'adhkar' &&
+                            previewingAdhkarPeriod === 'morning' ? (
+                              <>
+                                <Square className="w-3.5 h-3.5 fill-current" />
+                                <span>إيقاف الصباح</span>
+                              </>
+                            ) : (
+                              <>
+                                <Play className="w-3.5 h-3.5 fill-current" />
+                                <span>أذكار الصباح</span>
+                              </>
+                            )}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleToggleAdhkarPreview('evening', simEveningReciter)}
+                            className={`px-3 py-2.5 rounded-xl border font-bold text-xs shadow transition-all flex items-center justify-center gap-1.5 ${
+                              (playerState === 'playing' || playerState === 'loading') &&
+                              activeAudioType === 'adhkar' &&
+                              previewingAdhkarPeriod === 'evening'
+                                ? 'bg-rose-600 border-rose-500 text-white'
+                                : 'bg-[#05261f] border-[#e5b869]/40 text-[#fbbf24] hover:bg-[#07362c]'
+                            }`}
+                          >
+                            {(playerState === 'playing' || playerState === 'loading') &&
+                            activeAudioType === 'adhkar' &&
+                            previewingAdhkarPeriod === 'evening' ? (
+                              <>
+                                <Square className="w-3.5 h-3.5 fill-current" />
+                                <span>إيقاف المساء</span>
+                              </>
+                            ) : (
+                              <>
+                                <Play className="w-3.5 h-3.5 fill-current" />
+                                <span>أذكار المساء</span>
+                              </>
+                            )}
+                          </button>
+                        </div>
+                        {onOpenScheduledAdhkarModal && (
+                          <div className="grid grid-cols-2 gap-2">
+                            <button
+                              type="button"
+                              onClick={() => onOpenScheduledAdhkarModal('morning')}
+                              className="px-2.5 py-2 rounded-xl border border-[#fbbf24]/35 bg-[#041d17] text-[#fbbf24] text-[11px] font-bold hover:bg-[#07382e] transition-colors"
+                            >
+                              معاينة نافذة الصباح
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => onOpenScheduledAdhkarModal('evening')}
+                              className="px-2.5 py-2 rounded-xl border border-sky-400/35 bg-[#041d17] text-sky-200 text-[11px] font-bold hover:bg-[#072b38] transition-colors"
+                            >
+                              معاينة نافذة المساء
+                            </button>
+                          </div>
                         )}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => handleToggleAdhkarPreview('evening', selectedEveningAdhkarReciter)}
-                        className={`px-3 py-2.5 rounded-xl border font-bold text-xs shadow transition-all flex items-center justify-center gap-1.5 ${
-                          (playerState === 'playing' || playerState === 'loading') &&
-                          activeAudioType === 'adhkar' &&
-                          previewingAdhkarPeriod === 'evening'
-                            ? 'bg-rose-600 border-rose-500 text-white'
-                            : 'bg-[#05261f] border-[#e5b869]/40 text-[#fbbf24] hover:bg-[#07362c]'
-                        }`}
-                      >
-                        {(playerState === 'playing' || playerState === 'loading') &&
-                        activeAudioType === 'adhkar' &&
-                        previewingAdhkarPeriod === 'evening' ? (
-                          <>
-                            <Square className="w-3.5 h-3.5 fill-current" />
-                            <span>إيقاف المساء</span>
-                          </>
-                        ) : (
-                          <>
-                            <Play className="w-3.5 h-3.5 fill-current" />
-                            <span>أذكار المساء</span>
-                          </>
-                        )}
-                      </button>
-                    </div>
-                  </div>
+                      </div>
+                    );
+                  })()}
 
                   {/* 6. Dua After Adhan Test */}
                   <div className="p-5 rounded-2xl bg-[#031713]/90 border border-[#e5b869]/30 space-y-3 flex flex-col justify-between">
@@ -5615,308 +4756,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             </div>
           </div>
 
-          {/* 6. Scheduled Asma ul Husna Synchronized Window (Radio & TV + Calm Sheikh) */}
-          <div className="p-5 rounded-2xl bg-[#03201a]/85 border border-[#e5b869]/35 space-y-4 shadow-lg">
-            <div className="flex items-center justify-between flex-wrap gap-2">
-              <div className="flex items-center gap-2 flex-wrap">
-                <button
-                  type="button"
-                  onClick={() => {
-                    onClose();
-                    onOpenAsmaAllahModal?.({
-                      autoPlay: true,
-                      voiceMode: asmaAllahVoiceMode,
-                    });
-                  }}
-                  className="text-xs px-3.5 py-2 rounded-xl bg-[#052921] border border-[#e5b869]/40 text-[#fbbf24] hover:bg-[#07382e] flex items-center gap-1.5 font-bold transition-all"
-                >
-                  <Sparkles className="w-3.5 h-3.5" />
-                  <span>فتح النافذة والاستماع الآن</span>
-                </button>
-                {isNativeAndroidApp() && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      void testNativeBackgroundAlarm('asma_allah');
-                    }}
-                    className="text-xs px-3.5 py-2 rounded-xl bg-gradient-to-r from-[#fbbf24] to-[#d4af37] text-slate-950 font-black hover:brightness-105 flex items-center gap-1.5 transition-all"
-                  >
-                    <BellRing className="w-3.5 h-3.5" />
-                    <span>تجربة النافذة على شاشة القفل</span>
-                  </button>
-                )}
-              </div>
-
-              <div className="flex items-center gap-2 text-[#fbbf24] font-bold text-base font-amiri">
-                <span className="text-lg">6. نافذة أسماء الله الحسنى المجدولة (الإذاعة والتلفزيون والشيخ الهادئ)</span>
-                <Sparkles className="w-5 h-5 text-[#fbbf24]" />
-              </div>
-            </div>
-
-            {asmaErrorMsg && (
-              <div className="p-3 rounded-xl bg-amber-950/70 border border-amber-500/40 text-amber-200 text-xs text-right">
-                {asmaErrorMsg}
-              </div>
-            )}
-
-            {/* Enable / Disable Asma ul Husna Scheduler */}
-            <div className="flex items-center justify-between gap-3 p-3.5 rounded-xl bg-[#041814] border border-[#e5b869]/25">
-              <label className="relative inline-flex items-center cursor-pointer shrink-0">
-                <input
-                  type="checkbox"
-                  checked={asmaAllahEnabled}
-                  onChange={(e) => {
-                    const checked = e.target.checked;
-                    setAsmaAllahEnabled(checked);
-                    onUpdateSettings({ asmaAllahEnabled: checked });
-                  }}
-                  className="sr-only peer"
-                />
-                <div className="w-11 h-6 bg-slate-800 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full rtl:peer-checked:after:-translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:start-[2px] after:bg-white after:border-slate-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-gradient-to-r peer-checked:from-[#fbbf24] peer-checked:to-emerald-500"></div>
-              </label>
-              <div className="text-right">
-                <span className="text-xs sm:text-sm text-slate-100 font-bold block">
-                  تفعيل التشغيل التلقائي لأسماء الله الحسنى مع نافذة الأسماء الـ ٩٩
-                </span>
-                <span className="text-[11px] text-slate-400">
-                  تفتح نافذة تعرِض الأسماء الحسنى الـ ٩٩ متزامنةً مع الصوت داخل التطبيق وفوق شاشة الهاتف عند حلول الموعد
-                </span>
-              </div>
-            </div>
-
-            {/* Schedule Mode: Daily Specific Time OR Repeating Periodic Interval */}
-            <div className="p-3.5 rounded-xl bg-[#041814] border border-[#e5b869]/25 space-y-3">
-              <div className="text-xs font-bold text-[#e5b869] text-right">
-                تحديد موعد التشغيل:
-              </div>
-              <div className="grid grid-cols-2 gap-2.5">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setAsmaAllahScheduleMode('daily');
-                    onUpdateSettings({ asmaAllahScheduleMode: 'daily' });
-                  }}
-                  className={`min-h-[44px] px-3 py-2 rounded-xl border text-xs font-bold transition-all ${
-                    asmaAllahScheduleMode === 'daily'
-                      ? 'bg-[#fbbf24]/20 border-[#fbbf24] text-[#fbbf24] ring-1 ring-[#fbbf24]/30'
-                      : 'bg-[#02120e] border-[#e5b869]/25 text-slate-300 hover:border-[#e5b869]/60'
-                  }`}
-                >
-                  وقت يومي محدد
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setAsmaAllahScheduleMode('interval');
-                    onUpdateSettings({ asmaAllahScheduleMode: 'interval' });
-                  }}
-                  className={`min-h-[44px] px-3 py-2 rounded-xl border text-xs font-bold transition-all ${
-                    asmaAllahScheduleMode === 'interval'
-                      ? 'bg-[#fbbf24]/20 border-[#fbbf24] text-[#fbbf24] ring-1 ring-[#fbbf24]/30'
-                      : 'bg-[#02120e] border-[#e5b869]/25 text-slate-300 hover:border-[#e5b869]/60'
-                  }`}
-                >
-                  تكرار دوري كل ساعات
-                </button>
-              </div>
-
-              {asmaAllahScheduleMode === 'daily' ? (
-                <div className="flex items-center justify-between gap-3 p-3 rounded-xl bg-[#02120e] border border-[#e5b869]/20">
-                  <input
-                    type="time"
-                    dir="ltr"
-                    value={asmaAllahDailyTime}
-                    onChange={(e) => {
-                      const val = e.target.value || '08:00';
-                      setAsmaAllahDailyTime(val);
-                      onUpdateSettings({ asmaAllahDailyTime: val });
-                    }}
-                    className="bg-[#06261f] border border-[#e5b869]/40 rounded-lg px-3 py-2 text-sm font-mono font-bold text-[#fbbf24] tabular-nums focus:outline-none focus:border-[#fbbf24]"
-                  />
-                  <div className="text-right">
-                    <div className="text-xs font-bold text-white">الساعة المحددة يومياً</div>
-                    <div className="text-[11px] text-emerald-300 tabular-nums">
-                      تفتح النافذة تلقائياً الساعة {formatQuietTime12Ar(asmaAllahDailyTime)}
-                    </div>
-                  </div>
-                </div>
-              ) : (
-                <div className="space-y-2 pt-1">
-                  <div className="text-xs text-slate-300 text-right">
-                    التكرار التلقائي كل:
-                  </div>
-                  <div className="grid grid-cols-5 gap-2">
-                    {([2, 3, 4, 6, 12] as const).map((hrs) => {
-                      const active = asmaAllahIntervalHours === hrs;
-                      return (
-                        <button
-                          key={hrs}
-                          type="button"
-                          onClick={() => {
-                            setAsmaAllahIntervalHours(hrs);
-                            onUpdateSettings({ asmaAllahIntervalHours: hrs });
-                          }}
-                          className={`min-h-[42px] py-2 rounded-xl border text-xs font-bold tabular-nums transition-all ${
-                            active
-                              ? 'bg-[#fbbf24]/20 border-[#fbbf24] text-[#fbbf24]'
-                              : 'bg-[#02120e] border-[#e5b869]/25 text-slate-300 hover:border-[#e5b869]/60'
-                          }`}
-                        >
-                          {hrs} س
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-              )}
-
-              {/* Respect Periodic Quiet Hours */}
-              <div className="flex items-center justify-between gap-3 pt-2 border-t border-[#e5b869]/15">
-                <label className="relative inline-flex items-center cursor-pointer shrink-0">
-                  <input
-                    type="checkbox"
-                    checked={asmaAllahRespectQuietHours}
-                    onChange={(e) => {
-                      const checked = e.target.checked;
-                      setAsmaAllahRespectQuietHours(checked);
-                      onUpdateSettings({ asmaAllahRespectQuietHours: checked });
-                    }}
-                    className="sr-only peer"
-                  />
-                  <div className="w-11 h-6 bg-slate-800 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full rtl:peer-checked:after:-translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:start-[2px] after:bg-white after:border-slate-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-gradient-to-r peer-checked:from-[#fbbf24] peer-checked:to-emerald-500"></div>
-                </label>
-                <div className="text-right">
-                  <div className="text-xs font-bold text-slate-200">
-                    احترام ساعات الهدوء الليلية ({formatQuietTime12Ar(periodicQuietStart)} – {formatQuietTime12Ar(periodicQuietEnd)})
-                  </div>
-                  <div className="text-[11px] text-slate-400">
-                    لا يُشغّل صوت أسماء الله الحسنى أثناء ساعات النوم المحددة
-                  </div>
-                </div>
-              </div>
-            </div>
-
-            {/* Asma ul Husna Voice Selection */}
-            <div className="space-y-2.5">
-              <div className="text-xs font-bold text-[#e5b869] text-right">
-                اختيار الصوت المفضل لأسماء الله الحسنى:
-              </div>
-
-              <button
-                type="button"
-                onClick={() => {
-                  setAsmaAllahVoiceMode('rotate');
-                  onUpdateSettings({ asmaAllahVoiceMode: 'rotate' });
-                }}
-                className={`w-full p-3.5 rounded-2xl border text-right transition-all flex items-center justify-between gap-3 ${
-                  asmaAllahVoiceMode === 'rotate'
-                    ? 'bg-gradient-to-br from-[#073f34] to-[#03221c] border-[#fbbf24] ring-2 ring-[#e5b869]/40'
-                    : 'bg-[#041814]/90 border-[#e5b869]/20 hover:border-[#e5b869]/50'
-                }`}
-              >
-                <span className="px-2.5 py-1 rounded-lg bg-[#fbbf24]/20 border border-[#fbbf24]/40 text-[#fbbf24] text-[11px] font-bold shrink-0">
-                  تبديل تلقائي
-                </span>
-                <div className="flex-1 text-right">
-                  <div className="text-sm font-bold text-white font-amiri">
-                    التبديل التلقائي بين تسجيل الإذاعة والتلفزيون والشيخ الهادئ
-                  </div>
-                  <div className="text-[11px] text-slate-300 mt-0.5">
-                    يجمع بين الأصالة الكلاسيكية لإذاعة وتلفزيون مصر وصوت الشيخ مشاري العفاسي الهادئ
-                  </div>
-                </div>
-                <span
-                  className={`w-4 h-4 rounded-full border flex items-center justify-center shrink-0 ${
-                    asmaAllahVoiceMode === 'rotate' ? 'border-[#fbbf24] bg-[#fbbf24]/25' : 'border-slate-600'
-                  }`}
-                >
-                  {asmaAllahVoiceMode === 'rotate' && <span className="w-2 h-2 rounded-full bg-[#fbbf24]" />}
-                </span>
-              </button>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                {ASMA_ALLAH_VOICES.map((voice: AsmaAllahVoiceProfile) => {
-                  const isSelected = asmaAllahVoiceMode === voice.id;
-                  const isThisPlaying =
-                    playerState === 'playing' &&
-                    activeAudioType === 'asma_allah' &&
-                    previewingAsmaId === voice.id;
-                  const isThisLoading =
-                    playerState === 'loading' &&
-                    activeAudioType === 'asma_allah' &&
-                    previewingAsmaId === voice.id;
-                  return (
-                    <div
-                      key={voice.id}
-                      onClick={() => {
-                        setAsmaAllahVoiceMode(voice.id);
-                        onUpdateSettings({ asmaAllahVoiceMode: voice.id });
-                      }}
-                      role="button"
-                      tabIndex={0}
-                      onKeyDown={(e) => {
-                        if (e.key === 'Enter' || e.key === ' ') {
-                          e.preventDefault();
-                          setAsmaAllahVoiceMode(voice.id);
-                          onUpdateSettings({ asmaAllahVoiceMode: voice.id });
-                        }
-                      }}
-                      className={`p-3 rounded-xl border text-right transition-all cursor-pointer flex items-center justify-between gap-2.5 ${
-                        isSelected
-                          ? 'bg-gradient-to-br from-[#073f34] to-[#03221c] border-[#fbbf24] ring-1 ring-[#e5b869]/40'
-                          : 'bg-[#041814]/90 border-[#e5b869]/20 hover:border-[#e5b869]/50'
-                      }`}
-                    >
-                      <button
-                        type="button"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          handleToggleAsmaPreview(voice.id);
-                        }}
-                        className={`min-h-[36px] px-2.5 py-1.5 rounded-lg border text-[11px] font-bold flex items-center gap-1 shrink-0 transition-all ${
-                          isThisPlaying || isThisLoading
-                            ? 'bg-[#fbbf24] text-slate-950 border-[#fbbf24]'
-                            : 'bg-[#031914] text-[#fbbf24] border-[#e5b869]/35 hover:border-[#fbbf24]'
-                        }`}
-                      >
-                        {isThisLoading ? (
-                          <>
-                            <Loader2 className="w-3 h-3 animate-spin" />
-                            <span>تحضير...</span>
-                          </>
-                        ) : isThisPlaying ? (
-                          <>
-                            <Square className="w-3 h-3 fill-current" />
-                            <span>إيقاف</span>
-                          </>
-                        ) : (
-                          <>
-                            <Play className="w-3 h-3 fill-current" />
-                            <span>استماع</span>
-                          </>
-                        )}
-                      </button>
-
-                      <div className="flex-1 min-w-0 text-right">
-                        <div className="text-xs font-bold text-white truncate">{voice.nameAr}</div>
-                        <div className="text-[11px] text-slate-400 truncate mt-0.5">{voice.styleAr}</div>
-                      </div>
-
-                      <span
-                        className={`w-3.5 h-3.5 rounded-full border flex items-center justify-center shrink-0 ${
-                          isSelected ? 'border-[#fbbf24] bg-[#fbbf24]/25' : 'border-slate-600'
-                        }`}
-                      >
-                        {isSelected && <span className="w-1.5 h-1.5 rounded-full bg-[#fbbf24]" />}
-                      </span>
-                    </div>
-                  );
-                })}
-              </div>
-            </div>
-          </div>
-
-          {/* 7. Calculation Method & City */}
+          {/* 6. Calculation Method & City */}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div className="p-5 rounded-2xl bg-[#03201a]/85 border border-[#e5b869]/35 space-y-3 shadow-lg">
               <label className="flex items-center justify-end gap-2 text-[#fbbf24] font-bold text-base font-amiri">
@@ -5937,21 +4777,73 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             </div>
 
             <div className="p-5 rounded-2xl bg-[#03201a]/85 border border-[#e5b869]/35 space-y-3 shadow-lg">
-              <label className="flex items-center justify-end gap-2 text-[#fbbf24] font-bold text-base font-amiri">
-                <span>المدينة والبلد:</span>
-                <MapPin className="w-5 h-5 text-[#fbbf24]" />
-              </label>
+              <div className="flex items-center justify-between flex-wrap gap-2">
+                {onDetectGpsLocation && (
+                  <button
+                    type="button"
+                    disabled={isDetectingGps}
+                    onClick={async () => {
+                      if (isDetectingGps) return;
+                      setIsDetectingGps(true);
+                      setGpsStatusMsg(null);
+                      try {
+                        const res = await onDetectGpsLocation();
+                        setGpsStatusMsg({ ok: res.ok, text: res.message });
+                        if (res.ok && res.location) {
+                          setSelectedCityId(res.location.id);
+                          if (res.suggestedMethod) {
+                            setSelectedCalcMethod(res.suggestedMethod);
+                          }
+                        }
+                      } finally {
+                        setIsDetectingGps(false);
+                      }
+                    }}
+                    className="min-h-[40px] px-3 py-1.5 rounded-xl bg-[#07382e] border border-[#34D399]/45 hover:border-[#fbbf24] text-[#34D399] hover:text-[#fbbf24] text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer disabled:opacity-60"
+                  >
+                    {isDetectingGps ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
+                    ) : (
+                      <LocateFixed className="w-3.5 h-3.5 shrink-0" />
+                    )}
+                    <span>{isDetectingGps ? 'جاري التحديد...' : 'تحديد الموقع تلقائياً (GPS)'}</span>
+                  </button>
+                )}
+
+                <label className="flex items-center justify-end gap-2 text-[#fbbf24] font-bold text-base font-amiri">
+                  <span>المدينة والبلد:</span>
+                  <MapPin className="w-5 h-5 text-[#fbbf24]" />
+                </label>
+              </div>
+
               <select
                 value={selectedCityId}
                 onChange={(e) => setSelectedCityId(e.target.value)}
-                className="w-full bg-[#021410] border border-[#e5b869]/35 rounded-xl px-4 py-3 text-sm text-slate-100 focus:outline-none focus:border-[#fbbf24] text-right"
+                className="w-full min-h-[44px] bg-[#021410] border border-[#e5b869]/35 rounded-xl px-4 py-3 text-sm text-slate-100 focus:outline-none focus:border-[#fbbf24] text-right"
               >
+                {currentLocation.id === GPS_CUSTOM_LOCATION_ID && (
+                  <option value={GPS_CUSTOM_LOCATION_ID}>
+                    📍 {currentLocation.nameAr} ({currentLocation.countryAr})
+                  </option>
+                )}
                 {CITIES.map((city) => (
                   <option key={city.id} value={city.id}>
                     {city.nameAr} ({city.countryAr})
                   </option>
                 ))}
               </select>
+
+              {gpsStatusMsg && (
+                <p
+                  className={`text-[11px] font-semibold px-3 py-1.5 rounded-xl border ${
+                    gpsStatusMsg.ok
+                      ? 'bg-[#07382e]/60 border-[#34D399]/40 text-[#34D399]'
+                      : 'bg-amber-950/70 border-amber-500/40 text-amber-200'
+                  }`}
+                >
+                  {gpsStatusMsg.text}
+                </p>
+              )}
             </div>
           </div>
         </div>
@@ -5977,11 +4869,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           </button>
         </div>
       </div>
-
-      <SurahReaderModal
-        selectedSurah={duhaSelectedSurah}
-        onClose={() => setDuhaSelectedSurah(null)}
-      />
     </div>
   );
 };
