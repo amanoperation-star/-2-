@@ -26,8 +26,8 @@ export default defineConfig(() => {
           short_name: 'المواقيت',
           description:
             'تطبيق مواقيت الصلاة والأذان بأصوات أشهر الشيوخ مع الرقية الشرعية والأذكار يعمل بدون إنترنت',
-          theme_color: '#064e3b',
-          background_color: '#03120f',
+          theme_color: '#04120D',
+          background_color: '#04120D',
           display: 'standalone',
           start_url: '/',
           scope: '/',
