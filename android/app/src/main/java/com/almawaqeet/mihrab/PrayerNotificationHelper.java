@@ -490,6 +490,54 @@ public final class PrayerNotificationHelper {
         );
     }
 
+    public static PendingIntent buildAdhanAppLaunchPendingIntent(
+        Context context,
+        String prayerKey,
+        String prayerNameAr
+    ) {
+        Intent launch = new Intent(context, MainActivity.class);
+        launch.setAction(Intent.ACTION_VIEW);
+        launch.putExtra("mihrab_shortcut_route", "times");
+        launch.putExtra(
+            "mihrab_open_adhan_prayer",
+            (prayerKey != null && !prayerKey.isEmpty()) ? prayerKey : "dhuhr"
+        );
+        launch.putExtra(
+            "mihrab_open_adhan_name",
+            (prayerNameAr != null && !prayerNameAr.isEmpty()) ? prayerNameAr : "الصلاة"
+        );
+        launch.addFlags(
+            Intent.FLAG_ACTIVITY_NEW_TASK
+                | Intent.FLAG_ACTIVITY_SINGLE_TOP
+                | Intent.FLAG_ACTIVITY_CLEAR_TOP
+        );
+        int flags = PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE;
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            try {
+                android.os.Bundle options = ActivityOptions.makeBasic()
+                    .setPendingIntentBackgroundActivityStartMode(
+                        ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED
+                    )
+                    .toBundle();
+                return PendingIntent.getActivity(
+                    context,
+                    REQUEST_CODE_ADHAN_LAUNCH,
+                    launch,
+                    flags,
+                    options
+                );
+            } catch (Throwable ignored) {
+                // fallback to standard PendingIntent below
+            }
+        }
+        return PendingIntent.getActivity(
+            context,
+            REQUEST_CODE_ADHAN_LAUNCH,
+            launch,
+            flags
+        );
+    }
+
     public static Notification buildAdhanForegroundNotification(
         Context context,
         String prayerKey,
@@ -537,6 +585,11 @@ public final class PrayerNotificationHelper {
             reciterNameAr,
             mosqueTheme
         );
+        PendingIntent appLaunchPi = buildAdhanAppLaunchPendingIntent(
+            context,
+            prayerKey,
+            prayerNameAr
+        );
 
         Intent stopIntent = new Intent(context, BackgroundAlarmReceiver.class);
         stopIntent.setAction(BackgroundAlarmReceiver.ACTION_STOP_AUDIO_SERVICE);
@@ -575,8 +628,8 @@ public final class PrayerNotificationHelper {
                 .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
                 .setOnlyAlertOnce(onlyAlertOnce)
                 .setAutoCancel(true)
-                .setContentIntent(fullScreenPi)
-                .addAction(R.drawable.ic_stat_mihrab, "فتح شاشة الأذان", fullScreenPi)
+                .setContentIntent(appLaunchPi)
+                .addAction(R.drawable.ic_stat_mihrab, "فتح شاشة الأذان", appLaunchPi)
                 .addAction(R.drawable.ic_stat_mihrab, "إيقاف الأذان", stopPi);
 
         if (useFullScreenIntent) {
@@ -646,14 +699,10 @@ public final class PrayerNotificationHelper {
         MosqueVisual mosque = resolveMosqueVisual(mosqueTheme, prayerKey);
         Bitmap mosqueBitmap = decodeSafeNotificationBitmap(context, mosque.drawableResId);
 
-        PendingIntent fullScreenPi = buildAdhanFullScreenPendingIntent(
+        PendingIntent appLaunchPi = buildAdhanAppLaunchPendingIntent(
             context,
             prayerKey,
-            prayerNameAr,
-            "",
-            cityNameAr,
-            "",
-            mosqueTheme
+            prayerNameAr
         );
 
         Intent stopIntent = new Intent(context, BackgroundAlarmReceiver.class);
@@ -683,7 +732,8 @@ public final class PrayerNotificationHelper {
                 .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
                 .setOnlyAlertOnce(true)
                 .setAutoCancel(true)
-                .setContentIntent(fullScreenPi)
+                .setContentIntent(appLaunchPi)
+                .addAction(R.drawable.ic_stat_mihrab, "فتح شاشة الأذان", appLaunchPi)
                 .addAction(R.drawable.ic_stat_mihrab, "إيقاف الصوت", stopPi);
 
         if (mosqueBitmap != null) {

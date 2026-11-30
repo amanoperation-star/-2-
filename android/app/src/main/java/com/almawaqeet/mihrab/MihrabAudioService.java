@@ -27,6 +27,9 @@ public class MihrabAudioService extends Service {
     public static final String ACTION_PLAY_ASMA_ALLAH = "com.almawaqeet.mihrab.SERVICE_PLAY_ASMA_ALLAH";
     public static final String ACTION_TOGGLE_PAUSE_ASMA_ALLAH = "com.almawaqeet.mihrab.SERVICE_TOGGLE_PAUSE_ASMA_ALLAH";
     public static final String ACTION_SEEK_ASMA_ALLAH = "com.almawaqeet.mihrab.SERVICE_SEEK_ASMA_ALLAH";
+    public static final String ACTION_TOGGLE_MUTE_ADHAN = "com.almawaqeet.mihrab.SERVICE_TOGGLE_MUTE_ADHAN";
+    public static final String ACTION_SKIP_ADHAN_TO_DUA = "com.almawaqeet.mihrab.SERVICE_SKIP_ADHAN_TO_DUA";
+    public static final String ACTION_REPLAY_ADHAN = "com.almawaqeet.mihrab.SERVICE_REPLAY_ADHAN";
     public static final String ACTION_STOP = "com.almawaqeet.mihrab.SERVICE_STOP";
 
     private static volatile boolean asmaModeActive = false;
@@ -35,6 +38,18 @@ public class MihrabAudioService extends Service {
     private static volatile String activeAsmaVoiceId = "radio_tv";
     private static volatile int asmaPositionMs = 0;
     private static volatile int asmaDurationMs = (int) (AsmaAllahData.VOICE_RADIO_TV.expectedDurationSec * 1000.0);
+
+    private static volatile boolean adhanModeActive = false;
+    private static volatile String activeAdhanStage = "adhan";
+    private static volatile String activeAdhanPrayerKey = "dhuhr";
+    private static volatile String activeAdhanPrayerNameAr = "الصلاة";
+    private static volatile String activeAdhanReciterNameAr = "";
+    private static volatile boolean adhanPlaying = false;
+    private static volatile boolean adhanMuted = false;
+    private static volatile boolean adhanCompleted = false;
+    private static volatile int adhanPositionMs = 0;
+    private static volatile int adhanDurationMs = 0;
+    private static volatile long adhanSessionId = 0L;
 
     public static boolean isAsmaServiceActive() {
         return asmaModeActive;
@@ -60,22 +75,76 @@ public class MihrabAudioService extends Service {
         return asmaDurationMs;
     }
 
+    public static boolean isAdhanServiceActive() {
+        return adhanModeActive;
+    }
+
+    public static String getAdhanStage() {
+        return activeAdhanStage;
+    }
+
+    public static String getAdhanPrayerKey() {
+        return activeAdhanPrayerKey;
+    }
+
+    public static String getAdhanPrayerNameAr() {
+        return activeAdhanPrayerNameAr;
+    }
+
+    public static String getAdhanReciterNameAr() {
+        return activeAdhanReciterNameAr;
+    }
+
+    public static boolean isAdhanPlaying() {
+        return adhanModeActive && adhanPlaying;
+    }
+
+    public static boolean isAdhanMuted() {
+        return adhanMuted;
+    }
+
+    public static boolean isAdhanCompleted() {
+        return adhanCompleted;
+    }
+
+    public static int getAdhanPositionMs() {
+        return adhanPositionMs;
+    }
+
+    public static int getAdhanDurationMs() {
+        return adhanDurationMs;
+    }
+
+    public static long getAdhanSessionId() {
+        return adhanSessionId;
+    }
+
     private MediaPlayer mediaPlayer;
     private PowerManager.WakeLock wakeLock;
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private Runnable stopSafetyRunnable;
     private Runnable asmaProgressRunnable;
+    private Runnable adhanProgressRunnable;
     private int activePlaybackToken = 0;
     private int pendingStartSeekMs = 0;
     private String currentMode = "";
     private String currentPrayerKey = "dhuhr";
     private String currentPrayerNameAr = "الصلاة";
+    private String currentPrayerTime12 = "";
     private String currentCityNameAr = "مواقيت الصلاة";
+    private String currentReciterNameAr = "";
     private String currentMosqueTheme = "auto";
     private boolean autoDuaAfterAdhan = false;
+    private boolean savedAutoDuaAfterAdhan = false;
+    private String currentAdhanAsset = "/audio/adhan-makkah.mp3";
+    private String[] currentAdhanRemoteUrls = null;
+    private String currentAdhanFallbackAsset = "/audio/adhan-makkah.mp3";
+    private String currentDuaAsset = "/audio/dua-shaarawy.mp3";
+    private String[] currentDuaRemoteUrls = null;
     private String pendingDuaAssetPath = "";
     private String[] pendingDuaRemoteUrls = null;
     private float currentVolume = 1.0f;
+    private boolean currentAdhanMuted = false;
 
     @Override
     public IBinder onBind(Intent intent) {
@@ -129,13 +198,67 @@ public class MihrabAudioService extends Service {
             action = ACTION_PLAY_ASMA_ALLAH;
         }
 
+        if (ACTION_TOGGLE_MUTE_ADHAN.equals(action)) {
+            if ("adhan".equals(currentMode) || "dua".equals(currentMode)) {
+                boolean nextMuted = intent.hasExtra("muted")
+                    ? intent.getBooleanExtra("muted", !currentAdhanMuted)
+                    : !currentAdhanMuted;
+                currentAdhanMuted = nextMuted;
+                adhanMuted = nextMuted;
+                if (mediaPlayer != null) {
+                    try {
+                        float eff = nextMuted ? 0f : currentVolume;
+                        mediaPlayer.setVolume(eff, eff);
+                    } catch (Exception ignored) {
+                        // ignore volume errors
+                    }
+                }
+            }
+            return START_NOT_STICKY;
+        }
+
+        if (ACTION_SKIP_ADHAN_TO_DUA.equals(action)) {
+            if ("adhan".equals(currentMode) || "dua".equals(currentMode)) {
+                activePlaybackToken++;
+                mainHandler.removeCallbacksAndMessages(null);
+                stopSafetyRunnable = null;
+                adhanProgressRunnable = null;
+                autoDuaAfterAdhan = false;
+                pendingDuaAssetPath = "";
+                pendingDuaRemoteUrls = null;
+                startDuaAfterAdhanPlayback(currentDuaAsset, currentDuaRemoteUrls);
+            }
+            return START_NOT_STICKY;
+        }
+
+        if (ACTION_REPLAY_ADHAN.equals(action)) {
+            if ("adhan".equals(currentMode) || "dua".equals(currentMode) || adhanModeActive) {
+                activePlaybackToken++;
+                mainHandler.removeCallbacksAndMessages(null);
+                stopSafetyRunnable = null;
+                adhanProgressRunnable = null;
+                String requestedStage = intent.getStringExtra("stage");
+                if ("dua".equals(requestedStage)) {
+                    autoDuaAfterAdhan = false;
+                    startDuaAfterAdhanPlayback(currentDuaAsset, currentDuaRemoteUrls);
+                } else {
+                    startAdhanReplay();
+                }
+            }
+            return START_NOT_STICKY;
+        }
+
         activePlaybackToken++;
         mainHandler.removeCallbacksAndMessages(null);
         stopSafetyRunnable = null;
         asmaProgressRunnable = null;
+        adhanProgressRunnable = null;
         pendingStartSeekMs = 0;
         if (!ACTION_PLAY_ASMA_ALLAH.equals(action)) {
             resetAsmaState();
+        }
+        if (!ACTION_PLAY_ADHAN.equals(action)) {
+            resetAdhanState(false);
         }
 
         if (ACTION_PLAY_ADHAN.equals(action)) {
@@ -150,7 +273,9 @@ public class MihrabAudioService extends Service {
 
             currentPrayerKey = prayerKey != null ? prayerKey : "dhuhr";
             currentPrayerNameAr = prayerNameAr != null ? prayerNameAr : "الصلاة";
+            currentPrayerTime12 = prayerTime12 != null ? prayerTime12 : "";
             currentCityNameAr = cityNameAr != null ? cityNameAr : "مواقيت الصلاة";
+            currentReciterNameAr = reciterNameAr != null ? reciterNameAr : "";
             currentMosqueTheme = mosqueTheme != null ? mosqueTheme : "auto";
 
             boolean alreadyNotified = intent.getBooleanExtra("already_notified", false);
@@ -158,9 +283,9 @@ public class MihrabAudioService extends Service {
                 this,
                 currentPrayerKey,
                 currentPrayerNameAr,
-                prayerTime12 != null ? prayerTime12 : "",
+                currentPrayerTime12,
                 currentCityNameAr,
-                reciterNameAr != null ? reciterNameAr : "",
+                currentReciterNameAr,
                 currentMosqueTheme,
                 useFullScreen,
                 alreadyNotified
@@ -170,14 +295,47 @@ public class MihrabAudioService extends Service {
             String primaryAsset = intent.getStringExtra("asset_path");
             String[] remoteUrls = intent.getStringArrayExtra("remote_urls");
             String fallbackAsset = intent.getStringExtra("fallback_asset_path");
+            currentAdhanAsset = (primaryAsset != null && !primaryAsset.isEmpty())
+                ? primaryAsset
+                : "/audio/adhan-makkah.mp3";
+            currentAdhanRemoteUrls = remoteUrls;
+            currentAdhanFallbackAsset = (fallbackAsset != null && !fallbackAsset.isEmpty())
+                ? fallbackAsset
+                : "/audio/adhan-makkah.mp3";
+
             pendingDuaAssetPath = intent.getStringExtra("dua_asset_path");
             pendingDuaRemoteUrls = intent.getStringArrayExtra("dua_remote_urls");
+            currentDuaAsset = (pendingDuaAssetPath != null && !pendingDuaAssetPath.isEmpty())
+                ? pendingDuaAssetPath
+                : "/audio/dua-shaarawy.mp3";
+            currentDuaRemoteUrls = pendingDuaRemoteUrls;
             autoDuaAfterAdhan = intent.getBooleanExtra("auto_dua", false);
+            savedAutoDuaAfterAdhan = autoDuaAfterAdhan;
             currentVolume = Math.max(0.15f, Math.min(1.0f, intent.getFloatExtra("volume", 1.0f)));
+            currentAdhanMuted = false;
+
+            adhanSessionId++;
+            adhanModeActive = true;
+            activeAdhanStage = "adhan";
+            activeAdhanPrayerKey = currentPrayerKey;
+            activeAdhanPrayerNameAr = currentPrayerNameAr;
+            activeAdhanReciterNameAr = currentReciterNameAr;
+            adhanPlaying = true;
+            adhanMuted = false;
+            adhanCompleted = false;
+            adhanPositionMs = 0;
+            adhanDurationMs = 0;
 
             acquireTimedWakeLock(7 * 60 * 1000L);
             scheduleSafetyStop(7 * 60 * 1000L, false);
-            playAssetWithFallback(primaryAsset, remoteUrls, fallbackAsset, AudioAttributes.USAGE_ALARM, true);
+            startAdhanProgressTicker(activePlaybackToken);
+            playAssetWithFallback(
+                currentAdhanAsset,
+                currentAdhanRemoteUrls,
+                currentAdhanFallbackAsset,
+                AudioAttributes.USAGE_ALARM,
+                true
+            );
             return START_NOT_STICKY;
         }
 
@@ -468,6 +626,76 @@ public class MihrabAudioService extends Service {
         pendingStartSeekMs = 0;
     }
 
+    private void resetAdhanState(boolean completed) {
+        adhanModeActive = false;
+        adhanPlaying = false;
+        adhanPositionMs = 0;
+        adhanDurationMs = 0;
+        adhanCompleted = completed;
+    }
+
+    private void startAdhanReplay() {
+        currentMode = "adhan";
+        autoDuaAfterAdhan = savedAutoDuaAfterAdhan;
+        pendingDuaAssetPath = currentDuaAsset;
+        pendingDuaRemoteUrls = currentDuaRemoteUrls;
+        adhanModeActive = true;
+        activeAdhanStage = "adhan";
+        adhanPlaying = true;
+        adhanCompleted = false;
+        adhanPositionMs = 0;
+        adhanDurationMs = 0;
+
+        acquireTimedWakeLock(7 * 60 * 1000L);
+        scheduleSafetyStop(7 * 60 * 1000L, false);
+        startAdhanProgressTicker(activePlaybackToken);
+        playAssetWithFallback(
+            currentAdhanAsset,
+            currentAdhanRemoteUrls,
+            currentAdhanFallbackAsset,
+            AudioAttributes.USAGE_ALARM,
+            true
+        );
+    }
+
+    private void startAdhanProgressTicker(final int expectedToken) {
+        if (adhanProgressRunnable != null) {
+            mainHandler.removeCallbacks(adhanProgressRunnable);
+        }
+        adhanProgressRunnable = new Runnable() {
+            @Override
+            public void run() {
+                if (
+                    expectedToken != activePlaybackToken
+                        || (!"adhan".equals(currentMode) && !"dua".equals(currentMode))
+                ) {
+                    return;
+                }
+                if (mediaPlayer != null) {
+                    try {
+                        int dur = mediaPlayer.getDuration();
+                        if (dur > 0) {
+                            adhanDurationMs = dur;
+                        }
+                        adhanPositionMs = Math.max(0, mediaPlayer.getCurrentPosition());
+                        adhanPlaying = mediaPlayer.isPlaying();
+                    } catch (Exception ignored) {
+                        // ignore transient state errors
+                    }
+                }
+                mainHandler.postDelayed(this, 200L);
+            }
+        };
+        mainHandler.post(adhanProgressRunnable);
+    }
+
+    private float getEffectivePlaybackVolume() {
+        if (("adhan".equals(currentMode) || "dua".equals(currentMode)) && currentAdhanMuted) {
+            return 0f;
+        }
+        return currentVolume;
+    }
+
     private void promoteForeground(int notificationId, Notification notification) {
         PrayerNotificationHelper.ensureChannels(this);
         try {
@@ -638,7 +866,8 @@ public class MihrabAudioService extends Service {
                     .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
                     .build()
             );
-            player.setVolume(currentVolume, currentVolume);
+            float effVol = getEffectivePlaybackVolume();
+            player.setVolume(effVol, effVol);
             player.setDataSource(filePath);
             attachCompletionBehavior(player, expectedToken, allowAutoDuaOnComplete, onCustomComplete);
             player.setOnErrorListener((mp, what, extra) -> {
@@ -687,7 +916,8 @@ public class MihrabAudioService extends Service {
                         .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
                         .build()
                 );
-                player.setVolume(currentVolume, currentVolume);
+                float effVol = getEffectivePlaybackVolume();
+                player.setVolume(effVol, effVol);
                 player.setDataSource(cleanUrl);
                 attachCompletionBehavior(player, expectedToken, allowAutoDuaOnComplete, null);
 
@@ -777,7 +1007,8 @@ public class MihrabAudioService extends Service {
                     .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
                     .build()
             );
-            player.setVolume(currentVolume, currentVolume);
+            float effVol = getEffectivePlaybackVolume();
+            player.setVolume(effVol, effVol);
             player.setDataSource(afd.getFileDescriptor(), afd.getStartOffset(), afd.getLength());
             afd.close();
             afd = null;
@@ -812,8 +1043,15 @@ public class MihrabAudioService extends Service {
 
     private void startDuaAfterAdhanPlayback(String rawDuaPath, String[] duaRemoteUrls) {
         currentMode = "dua";
+        adhanModeActive = true;
+        activeAdhanStage = "dua";
+        adhanPlaying = true;
+        adhanCompleted = false;
+        adhanPositionMs = 0;
+        adhanDurationMs = 0;
         acquireTimedWakeLock(4 * 60 * 1000L);
         scheduleSafetyStop(4 * 60 * 1000L, false);
+        startAdhanProgressTicker(activePlaybackToken);
 
         try {
             if (PrayerNotificationHelper.hasNotificationPermission(this)) {
@@ -966,11 +1204,16 @@ public class MihrabAudioService extends Service {
     }
 
     private void stopSelfCleanly(boolean removeNotification) {
+        boolean naturalAdhanFinish =
+            !removeNotification && ("adhan".equals(currentMode) || "dua".equals(currentMode));
         activePlaybackToken++;
         mainHandler.removeCallbacksAndMessages(null);
         stopSafetyRunnable = null;
         asmaProgressRunnable = null;
+        adhanProgressRunnable = null;
         resetAsmaState();
+        resetAdhanState(naturalAdhanFinish);
+        currentMode = "";
         releaseMediaPlayer();
         releaseWakeLock();
         try {
@@ -992,7 +1235,10 @@ public class MihrabAudioService extends Service {
         mainHandler.removeCallbacksAndMessages(null);
         stopSafetyRunnable = null;
         asmaProgressRunnable = null;
+        adhanProgressRunnable = null;
         resetAsmaState();
+        resetAdhanState(false);
+        currentMode = "";
         releaseMediaPlayer();
         releaseWakeLock();
         super.onDestroy();

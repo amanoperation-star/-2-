@@ -198,6 +198,11 @@ class BackgroundService {
       dir: 'rtl',
       lang: 'ar',
       requireInteraction: true,
+      data: {
+        type: 'adhan',
+        prayerKey,
+        prayerNameAr,
+      },
     };
 
     try {

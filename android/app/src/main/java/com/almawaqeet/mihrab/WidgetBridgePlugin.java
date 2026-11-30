@@ -685,4 +685,71 @@ public class WidgetBridgePlugin extends Plugin {
         res.put("removed", removed);
         call.resolve(res);
     }
+
+    @PluginMethod
+    public void getNativeAdhanPlaybackState(PluginCall call) {
+        JSObject res = new JSObject();
+        res.put("active", MihrabAudioService.isAdhanServiceActive());
+        res.put("stage", MihrabAudioService.getAdhanStage());
+        res.put("prayerKey", MihrabAudioService.getAdhanPrayerKey());
+        res.put("prayerNameAr", MihrabAudioService.getAdhanPrayerNameAr());
+        res.put("reciterNameAr", MihrabAudioService.getAdhanReciterNameAr());
+        res.put("isPlaying", MihrabAudioService.isAdhanPlaying());
+        res.put("isMuted", MihrabAudioService.isAdhanMuted());
+        res.put("completed", MihrabAudioService.isAdhanCompleted());
+        res.put("positionMs", Math.max(0, MihrabAudioService.getAdhanPositionMs()));
+        res.put("durationMs", Math.max(0, MihrabAudioService.getAdhanDurationMs()));
+        res.put("sessionId", MihrabAudioService.getAdhanSessionId());
+        call.resolve(res);
+    }
+
+    @PluginMethod
+    public void controlNativeAdhan(PluginCall call) {
+        Context context = getContext();
+        String action = call.getString("action", "");
+        String stage = call.getString("stage", "adhan");
+        boolean ok = false;
+        boolean resultMuted = MihrabAudioService.isAdhanMuted();
+
+        try {
+            if ("stop".equals(action)) {
+                if (MihrabAudioService.isAdhanServiceActive()) {
+                    Intent stopIntent = new Intent(context, MihrabAudioService.class);
+                    stopIntent.setAction(MihrabAudioService.ACTION_STOP);
+                    context.startService(stopIntent);
+                }
+                PrayerNotificationHelper.cancelAdhanNotification(context);
+                ok = true;
+            } else if (MihrabAudioService.isAdhanServiceActive()) {
+                Intent svcIntent = new Intent(context, MihrabAudioService.class);
+                if ("toggle_mute".equals(action)) {
+                    boolean targetMuted =
+                        call.getData() != null && call.getData().has("muted")
+                            ? Boolean.TRUE.equals(call.getBoolean("muted", !resultMuted))
+                            : !resultMuted;
+                    svcIntent.setAction(MihrabAudioService.ACTION_TOGGLE_MUTE_ADHAN);
+                    svcIntent.putExtra("muted", targetMuted);
+                    context.startService(svcIntent);
+                    resultMuted = targetMuted;
+                    ok = true;
+                } else if ("skip_to_dua".equals(action)) {
+                    svcIntent.setAction(MihrabAudioService.ACTION_SKIP_ADHAN_TO_DUA);
+                    context.startService(svcIntent);
+                    ok = true;
+                } else if ("replay".equals(action)) {
+                    svcIntent.setAction(MihrabAudioService.ACTION_REPLAY_ADHAN);
+                    svcIntent.putExtra("stage", stage);
+                    context.startService(svcIntent);
+                    ok = true;
+                }
+            }
+        } catch (Throwable ignored) {
+            ok = false;
+        }
+
+        JSObject res = new JSObject();
+        res.put("ok", ok);
+        res.put("isMuted", resultMuted);
+        call.resolve(res);
+    }
 }

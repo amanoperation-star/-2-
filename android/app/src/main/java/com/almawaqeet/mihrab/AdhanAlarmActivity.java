@@ -136,7 +136,6 @@ public class AdhanAlarmActivity extends AppCompatActivity {
 
         if (openAppBtn != null) {
             openAppBtn.setOnClickListener(v -> {
-                stopNativeAdhanAudio();
                 try {
                     Intent launch = new Intent(this, MainActivity.class);
                     launch.setAction(Intent.ACTION_VIEW);

@@ -86,6 +86,7 @@ import { useTvRemoteNavigation } from './hooks/useTvRemoteNavigation';
 import {
   NativeBackgroundReliabilityStatus,
   consumeNativeLaunchAction,
+  controlNativeAdhan,
   getNativeBackgroundReliabilityStatus,
   getNativeNotificationPermission,
   getNativeWidgetInteractiveState,
@@ -1402,10 +1403,16 @@ export default function App() {
   }, []);
 
   const handleOpenFullScreenAdhanModal = useCallback(
-    (prayerKey?: PrayerName, customNameAr?: string, isSimulation: boolean = false) => {
+    (
+      prayerKey?: PrayerName,
+      customNameAr?: string,
+      isSimulation: boolean = false,
+      options?: { fromNotification?: boolean }
+    ) => {
+      const fromNotification = Boolean(options?.fromNotification);
       const fallback = getNextPrayerInfo(prayerTimes);
       const targetKey = prayerKey || fallback.key;
-      if (!isSimulation) {
+      if (!isSimulation && !fromNotification) {
         if (shouldSuppressPrayerAudioOrAlert(loadQuietModeState(), targetKey, new Date())) {
           return;
         }
@@ -1429,7 +1436,12 @@ export default function App() {
       };
       const resolvedName = customNameAr || defaultNames[targetKey] || fallback.nameAr;
       void adhanPlayer.unlockAudio();
-      if (!isSimulation && !isNativeAndroidApp() && settings.adhanBannerNotificationEnabled !== false) {
+      if (
+        !isSimulation &&
+        !fromNotification &&
+        !isNativeAndroidApp() &&
+        settings.adhanBannerNotificationEnabled !== false
+      ) {
         backgroundService.sendPrayerNotification(
           resolvedName,
           currentLocation.nameAr,
@@ -1505,6 +1517,9 @@ export default function App() {
 
   const handleTvOrAndroidBack = useCallback((): boolean => {
     if (fullScreenAdhanState.isOpen) {
+      if (isNativeAndroidApp()) {
+        void controlNativeAdhan('stop');
+      }
       adhanPlayer.stop();
       setFullScreenAdhanState((prev) => ({ ...prev, isOpen: false }));
       return true;
@@ -1680,7 +1695,9 @@ export default function App() {
           ? (adhanPrayerKey as PrayerName)
           : 'dhuhr';
         setActiveTab('times');
-        handleOpenFullScreenAdhanModal(safeKey, adhanPrayerName || undefined, false);
+        handleOpenFullScreenAdhanModal(safeKey, adhanPrayerName || undefined, false, {
+          fromNotification: true,
+        });
         return;
       }
 
@@ -1991,6 +2008,51 @@ export default function App() {
       }
     };
   }, []);
+
+  // Open Adhan screen seamlessly when clicking a Web/PWA Adhan notification
+  useEffect(() => {
+    const validKeys: PrayerName[] = ['fajr', 'sunrise', 'dhuhr', 'asr', 'maghrib', 'isha'];
+    const params = new URLSearchParams(window.location.search);
+    const openAdhanParam = params.get('open_adhan');
+    if (openAdhanParam) {
+      const safeKey = validKeys.includes(openAdhanParam as PrayerName)
+        ? (openAdhanParam as PrayerName)
+        : 'dhuhr';
+      const customName = params.get('prayer_name') || undefined;
+      params.delete('open_adhan');
+      params.delete('prayer_name');
+      const cleanedSearch = params.toString();
+      const newUrl =
+        window.location.pathname + (cleanedSearch ? `?${cleanedSearch}` : '') + window.location.hash;
+      window.history.replaceState({}, '', newUrl);
+      setShowSplashOverlay(false);
+      setActiveTab('times');
+      handleOpenFullScreenAdhanModal(safeKey, customName, false, { fromNotification: true });
+    }
+
+    const onSwAdhanMessage = (event: MessageEvent) => {
+      const data = event.data;
+      if (data && data.type === 'OPEN_ADHAN_SCREEN') {
+        const safeKey = validKeys.includes(data.prayerKey as PrayerName)
+          ? (data.prayerKey as PrayerName)
+          : 'dhuhr';
+        setShowSplashOverlay(false);
+        setActiveTab('times');
+        handleOpenFullScreenAdhanModal(safeKey, data.prayerNameAr || undefined, false, {
+          fromNotification: true,
+        });
+      }
+    };
+
+    if ('serviceWorker' in navigator) {
+      navigator.serviceWorker.addEventListener('message', onSwAdhanMessage);
+    }
+    return () => {
+      if ('serviceWorker' in navigator) {
+        navigator.serviceWorker.removeEventListener('message', onSwAdhanMessage);
+      }
+    };
+  }, [handleOpenFullScreenAdhanModal]);
 
   // Scheduled Interactive Post-Prayer Check-in Notification (default 20 min after Adhan)
   useEffect(() => {

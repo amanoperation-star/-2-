@@ -97,6 +97,26 @@ interface WidgetBridgePluginInterface {
   removeNativeAudio(options: { assetPath: string }): Promise<{ removed: boolean }>;
   recordSalawatFired(options: { firedAtMs: number }): Promise<{ recorded: boolean }>;
   recordAsmaFired(options: { firedAtMs: number }): Promise<{ recorded: boolean }>;
+  getNativeAdhanPlaybackState(): Promise<NativeAdhanPlaybackState>;
+  controlNativeAdhan(options: {
+    action: 'toggle_mute' | 'skip_to_dua' | 'replay' | 'stop';
+    stage?: 'adhan' | 'dua';
+    muted?: boolean;
+  }): Promise<{ ok: boolean; isMuted?: boolean }>;
+}
+
+export interface NativeAdhanPlaybackState {
+  active: boolean;
+  stage: 'adhan' | 'dua';
+  prayerKey: string;
+  prayerNameAr: string;
+  reciterNameAr: string;
+  isPlaying: boolean;
+  isMuted: boolean;
+  completed: boolean;
+  positionMs: number;
+  durationMs: number;
+  sessionId: number;
 }
 
 export interface NativeWidgetInteractiveState {
@@ -543,5 +563,41 @@ export async function recordNativeAsmaFired(firedAtMs: number): Promise<void> {
     await WidgetBridge.recordAsmaFired({ firedAtMs: Math.floor(firedAtMs) });
   } catch {
     // ignore native sync errors
+  }
+}
+
+export async function getNativeAdhanPlaybackState(): Promise<NativeAdhanPlaybackState | null> {
+  if (!isNativeAndroidApp()) return null;
+  try {
+    const res = await WidgetBridge.getNativeAdhanPlaybackState();
+    if (!res) return null;
+    return {
+      active: Boolean(res.active),
+      stage: res.stage === 'dua' ? 'dua' : 'adhan',
+      prayerKey: res.prayerKey || 'dhuhr',
+      prayerNameAr: res.prayerNameAr || 'الصلاة',
+      reciterNameAr: res.reciterNameAr || '',
+      isPlaying: Boolean(res.isPlaying),
+      isMuted: Boolean(res.isMuted),
+      completed: Boolean(res.completed),
+      positionMs: typeof res.positionMs === 'number' ? Math.max(0, res.positionMs) : 0,
+      durationMs: typeof res.durationMs === 'number' ? Math.max(0, res.durationMs) : 0,
+      sessionId: typeof res.sessionId === 'number' ? res.sessionId : 0,
+    };
+  } catch {
+    return null;
+  }
+}
+
+export async function controlNativeAdhan(
+  action: 'toggle_mute' | 'skip_to_dua' | 'replay' | 'stop',
+  stage?: 'adhan' | 'dua',
+  muted?: boolean
+): Promise<{ ok: boolean; isMuted?: boolean }> {
+  if (!isNativeAndroidApp()) return { ok: false };
+  try {
+    return await WidgetBridge.controlNativeAdhan({ action, stage, muted });
+  } catch {
+    return { ok: false };
   }
 }

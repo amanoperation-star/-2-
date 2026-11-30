@@ -22,6 +22,12 @@ import { CityLocation, UserSettings, PrayerName } from '../types';
 import { adhanPlayer, getAdhanSource, getDuaSource, AudioPlayerState, ActiveAudioType, resolvePrayerReciter } from '../utils/audioAdhan';
 import { AnimatedAdhanBackdrop } from './AnimatedAdhanBackdrop';
 import { AdhanMotionStyle, getOrderedAdhanScenes } from '../utils/adhanScenesData';
+import {
+  controlNativeAdhan,
+  getNativeAdhanPlaybackState,
+  isNativeAndroidApp,
+  NativeAdhanPlaybackState,
+} from '../utils/nativeAndroidBridge';
 
 interface FullScreenAdhanModalProps {
   isOpen: boolean;
@@ -69,6 +75,11 @@ export const FullScreenAdhanModal: React.FC<FullScreenAdhanModalProps> = ({
   const [isRotationPaused, setIsRotationPaused] = useState<boolean>(false);
   const [rotationResetTick, setRotationResetTick] = useState<number>(0);
   const autoCloseTimerRef = useRef<NodeJS.Timeout | null>(null);
+  const isNativeSyncedRef = useRef<boolean>(false);
+  const nativeSessionIdRef = useRef<number>(0);
+  const autoCloseStartedRef = useRef<boolean>(false);
+  const webSubscribeCleanupRef = useRef<(() => void) | null>(null);
+  const [nativeReciterLabel, setNativeReciterLabel] = useState<string>('');
   const settingsRef = useRef(settings);
   settingsRef.current = settings;
 
@@ -160,16 +171,26 @@ export const FullScreenAdhanModal: React.FC<FullScreenAdhanModalProps> = ({
     return () => cancelAnimationFrame(animId);
   }, [isOpen, playerState]);
 
-  // Subscribe to adhan player events
+  // Subscribe to native MihrabAudioService (when launched from notification) or web adhanPlayer without restarting active audio
   useEffect(() => {
     if (!isOpen) {
       if (autoCloseTimerRef.current) clearTimeout(autoCloseTimerRef.current);
+      isNativeSyncedRef.current = false;
+      nativeSessionIdRef.current = 0;
+      autoCloseStartedRef.current = false;
+      setNativeReciterLabel('');
       setAutoCloseCountdown(null);
       return;
     }
 
-    setStage('adhan');
-    setIsMuted(adhanPlayer.isMuted());
+    let cancelled = false;
+    let nativePollInterval: number | null = null;
+    let unsubscribeWeb: (() => void) | null = null;
+
+    isNativeSyncedRef.current = false;
+    nativeSessionIdRef.current = 0;
+    autoCloseStartedRef.current = false;
+    setNativeReciterLabel('');
     setAutoCloseCountdown(null);
 
     const activeSettings = settingsRef.current;
@@ -177,38 +198,126 @@ export const FullScreenAdhanModal: React.FC<FullScreenAdhanModalProps> = ({
     const reciterToPlay = resolvePrayerReciter(activeSettings, prayerKey);
     const boost = isFajr && activeSettings.fajrBoostVolume;
 
-    adhanPlayer.stop();
-    void adhanPlayer.playAdhan(reciterToPlay, prayerKey, boost, { disableAutoDua: true });
+    const attachWebPlayer = (shouldStartFresh: boolean) => {
+      if (shouldStartFresh) {
+        setStage('adhan');
+        setIsMuted(adhanPlayer.isMuted());
+        adhanPlayer.stop();
+        void adhanPlayer.playAdhan(reciterToPlay, prayerKey, boost, { disableAutoDua: true });
+      } else {
+        const snap = adhanPlayer.getCurrentAdhanSnapshot();
+        setStage(snap.activeType === 'dua' ? 'dua' : 'adhan');
+        setPlayerState(snap.state);
+        setActiveAudioType(snap.activeType);
+        setIsMuted(snap.isMuted);
+        setAudioCurrentTime(snap.currentTime);
+        setAudioDuration(snap.duration);
+        setAudioProgress(snap.progress);
+      }
 
-    const unsubscribe = adhanPlayer.subscribe({
-      onStateChange: (state, type) => {
-        setPlayerState(state);
-        setActiveAudioType(type);
-        if (type === 'dua') {
-          setStage('dua');
-        }
-      },
-      onProgress: (cur, dur, pct) => {
-        setAudioCurrentTime(cur);
-        setAudioDuration(dur);
-        setAudioProgress(pct);
-      },
-      onAdhanEnded: () => {
-        const latestSettings = settingsRef.current;
-        if (latestSettings.autoDuaAfterAdhan !== false) {
-          setStage('dua');
-          void adhanPlayer.playDua(getDuaSource(latestSettings.duaAudioReciter).id);
-        } else if (isSimulation) {
+      unsubscribeWeb = adhanPlayer.subscribe({
+        onStateChange: (state, type) => {
+          setPlayerState(state);
+          setActiveAudioType(type);
+          if (type === 'dua') {
+            setStage('dua');
+          }
+        },
+        onProgress: (cur, dur, pct) => {
+          setAudioCurrentTime(cur);
+          setAudioDuration(dur);
+          setAudioProgress(pct);
+        },
+        onAdhanEnded: () => {
+          const latestSettings = settingsRef.current;
+          if (latestSettings.autoDuaAfterAdhan !== false) {
+            setStage('dua');
+            void adhanPlayer.playDua(getDuaSource(latestSettings.duaAudioReciter).id);
+          } else if (isSimulation) {
+            triggerAutoClose();
+          }
+        },
+        onDuaEnded: () => {
           triggerAutoClose();
-        }
-      },
-      onDuaEnded: () => {
+        },
+      });
+    };
+
+    const applyNativeState = (st: NativeAdhanPlaybackState) => {
+      setStage(st.stage);
+      setActiveAudioType(st.stage);
+      setPlayerState(st.isPlaying ? 'playing' : 'idle');
+      setIsMuted(st.isMuted);
+      if (st.reciterNameAr) {
+        setNativeReciterLabel(st.reciterNameAr);
+      }
+      const curSec = st.positionMs / 1000;
+      const durSec = st.durationMs / 1000;
+      const pct =
+        st.durationMs > 0 ? Math.min(100, Math.max(0, (st.positionMs / st.durationMs) * 100)) : 0;
+      setAudioCurrentTime(curSec);
+      setAudioDuration(durSec);
+      setAudioProgress(pct);
+
+      if (
+        !st.active &&
+        st.completed &&
+        st.sessionId === nativeSessionIdRef.current &&
+        !autoCloseStartedRef.current
+      ) {
+        setAudioProgress(100);
+        autoCloseStartedRef.current = true;
         triggerAutoClose();
-      },
-    });
+      }
+    };
+
+    const initPlayback = async () => {
+      if (isSimulation) {
+        if (isNativeAndroidApp()) {
+          void controlNativeAdhan('stop');
+        }
+        attachWebPlayer(true);
+        return;
+      }
+
+      if (isNativeAndroidApp()) {
+        const nativeState = await getNativeAdhanPlaybackState();
+        if (cancelled) return;
+        if (nativeState && nativeState.active) {
+          isNativeSyncedRef.current = true;
+          nativeSessionIdRef.current = nativeState.sessionId;
+          applyNativeState(nativeState);
+          nativePollInterval = window.setInterval(async () => {
+            if (cancelled || !isNativeSyncedRef.current) return;
+            const latest = await getNativeAdhanPlaybackState();
+            if (cancelled || !isNativeSyncedRef.current || !latest) return;
+            applyNativeState(latest);
+          }, 250);
+          return;
+        }
+      }
+
+      if (adhanPlayer.isCurrentlyPlayingAdhanOrDua(prayerKey)) {
+        attachWebPlayer(false);
+      } else {
+        attachWebPlayer(true);
+      }
+    };
+
+    void initPlayback();
 
     return () => {
-      unsubscribe();
+      cancelled = true;
+      if (nativePollInterval !== null) {
+        window.clearInterval(nativePollInterval);
+      }
+      if (unsubscribeWeb) {
+        unsubscribeWeb();
+      }
+      if (webSubscribeCleanupRef.current) {
+        webSubscribeCleanupRef.current();
+        webSubscribeCleanupRef.current = null;
+      }
       if (autoCloseTimerRef.current) clearTimeout(autoCloseTimerRef.current);
     };
   }, [isOpen, prayerKey, isSimulation]);
@@ -232,19 +341,82 @@ export const FullScreenAdhanModal: React.FC<FullScreenAdhanModalProps> = ({
 
   const handleSkipToDua = () => {
     if (autoCloseTimerRef.current) clearTimeout(autoCloseTimerRef.current);
+    autoCloseStartedRef.current = false;
     setAutoCloseCountdown(null);
     setStage('dua');
-    adhanPlayer.skipToDua(getDuaSource(settings.duaAudioReciter).id);
+    if (isNativeSyncedRef.current) {
+      void controlNativeAdhan('skip_to_dua');
+    } else {
+      adhanPlayer.skipToDua(getDuaSource(settings.duaAudioReciter).id);
+    }
   };
 
   const handleToggleMute = () => {
+    if (isNativeSyncedRef.current) {
+      const nextMuted = !isMuted;
+      setIsMuted(nextMuted);
+      void controlNativeAdhan('toggle_mute', undefined, nextMuted).then((res) => {
+        if (typeof res.isMuted === 'boolean') {
+          setIsMuted(res.isMuted);
+        }
+      });
+      return;
+    }
     const nextMuted = adhanPlayer.toggleMute();
     setIsMuted(nextMuted);
   };
 
   const handleReplay = () => {
     if (autoCloseTimerRef.current) clearTimeout(autoCloseTimerRef.current);
+    autoCloseStartedRef.current = false;
     setAutoCloseCountdown(null);
+    if (isNativeSyncedRef.current) {
+      void controlNativeAdhan('replay', stage).then((res) => {
+        if (res.ok) return;
+        // Native service had already ended after completion; continue replay via in-app player
+        isNativeSyncedRef.current = false;
+        if (webSubscribeCleanupRef.current) {
+          webSubscribeCleanupRef.current();
+        }
+        webSubscribeCleanupRef.current = adhanPlayer.subscribe({
+          onStateChange: (state, type) => {
+            setPlayerState(state);
+            setActiveAudioType(type);
+            if (type === 'dua') {
+              setStage('dua');
+            }
+          },
+          onProgress: (cur, dur, pct) => {
+            setAudioCurrentTime(cur);
+            setAudioDuration(dur);
+            setAudioProgress(pct);
+          },
+          onAdhanEnded: () => {
+            const latestSettings = settingsRef.current;
+            if (latestSettings.autoDuaAfterAdhan !== false) {
+              setStage('dua');
+              void adhanPlayer.playDua(getDuaSource(latestSettings.duaAudioReciter).id);
+            }
+          },
+          onDuaEnded: () => {
+            triggerAutoClose();
+          },
+        });
+        if (stage === 'adhan') {
+          const isFajr = prayerKey === 'fajr';
+          const reciterToPlay = resolvePrayerReciter(settingsRef.current, prayerKey);
+          void adhanPlayer.playAdhan(
+            reciterToPlay,
+            prayerKey,
+            isFajr && settingsRef.current.fajrBoostVolume,
+            { disableAutoDua: true }
+          );
+        } else {
+          void adhanPlayer.playDua(getDuaSource(settingsRef.current.duaAudioReciter).id);
+        }
+      });
+      return;
+    }
     if (stage === 'adhan') {
       const isFajr = prayerKey === 'fajr';
       const reciterToPlay = resolvePrayerReciter(settings, prayerKey);
@@ -264,6 +436,10 @@ export const FullScreenAdhanModal: React.FC<FullScreenAdhanModalProps> = ({
 
   const handleClose = () => {
     if (autoCloseTimerRef.current) clearTimeout(autoCloseTimerRef.current);
+    isNativeSyncedRef.current = false;
+    if (isNativeAndroidApp()) {
+      void controlNativeAdhan('stop');
+    }
     adhanPlayer.stop();
     onClose();
   };
@@ -274,6 +450,10 @@ export const FullScreenAdhanModal: React.FC<FullScreenAdhanModalProps> = ({
       if (e.key === 'Escape') {
         e.preventDefault();
         if (autoCloseTimerRef.current) clearTimeout(autoCloseTimerRef.current);
+        isNativeSyncedRef.current = false;
+        if (isNativeAndroidApp()) {
+          void controlNativeAdhan('stop');
+        }
         adhanPlayer.stop();
         onClose();
       }
@@ -295,7 +475,10 @@ export const FullScreenAdhanModal: React.FC<FullScreenAdhanModalProps> = ({
 
   const reciterInfo =
     stage === 'adhan'
-      ? getAdhanSource(resolvePrayerReciter(settings, prayerKey), prayerKey)
+      ? {
+          ...getAdhanSource(resolvePrayerReciter(settings, prayerKey), prayerKey),
+          ...(nativeReciterLabel ? { nameAr: nativeReciterLabel } : {}),
+        }
       : getDuaSource(settings.duaAudioReciter);
 
   // Build silk sinusoidal curves for the Silk Audio Wave (Gold #e5b869 and Emerald)

@@ -3031,6 +3031,43 @@ class AdhanPlayerManager {
     }
   }
 
+  public isCurrentlyPlayingAdhanOrDua(prayerKey?: string): boolean {
+    const isAdhanOrDua = this.activeType === 'adhan' || this.activeType === 'dua';
+    if (!isAdhanOrDua) return false;
+    const activeState = this.state === 'playing' || this.state === 'loading';
+    if (!activeState) return false;
+    if (this.activeType === 'adhan' && prayerKey && this.currentPrayerKey !== prayerKey) {
+      return false;
+    }
+    return true;
+  }
+
+  public getCurrentAdhanSnapshot(): {
+    state: AudioPlayerState;
+    activeType: ActiveAudioType;
+    currentTime: number;
+    duration: number;
+    progress: number;
+    isMuted: boolean;
+    prayerKey: string;
+  } {
+    const cur = this.audio ? this.audio.currentTime || this.currentTime : this.currentTime;
+    const dur =
+      this.audio && Number.isFinite(this.audio.duration) && this.audio.duration > 0
+        ? this.audio.duration
+        : this.duration;
+    const pct = dur > 0 ? Math.min(100, Math.max(0, (cur / dur) * 100)) : 0;
+    return {
+      state: this.state,
+      activeType: this.activeType,
+      currentTime: cur,
+      duration: dur,
+      progress: pct,
+      isMuted: this.isMutedState,
+      prayerKey: this.currentPrayerKey,
+    };
+  }
+
   public stop(): void {
     this.audioPlayNonce++;
     this.lastFailedAttemptKey = null;
