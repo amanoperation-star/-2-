@@ -50,6 +50,8 @@ public class MihrabAudioService extends Service {
     private static volatile int adhanPositionMs = 0;
     private static volatile int adhanDurationMs = 0;
     private static volatile long adhanSessionId = 0L;
+    private static volatile boolean salawatPlaying = false;
+    private static volatile boolean prayerAlertPlaying = false;
 
     public static boolean isAsmaServiceActive() {
         return asmaModeActive;
@@ -117,6 +119,14 @@ public class MihrabAudioService extends Service {
 
     public static long getAdhanSessionId() {
         return adhanSessionId;
+    }
+
+    public static boolean isSalawatPlaying() {
+        return salawatPlaying;
+    }
+
+    public static boolean isPrayerAlertAudioActive() {
+        return prayerAlertPlaying;
     }
 
     private MediaPlayer mediaPlayer;
@@ -260,9 +270,11 @@ public class MihrabAudioService extends Service {
         if (!ACTION_PLAY_ADHAN.equals(action)) {
             resetAdhanState(false);
         }
+        resetAuxPlaybackState();
 
         if (ACTION_PLAY_ADHAN.equals(action)) {
             currentMode = "adhan";
+            PrayerNotificationHelper.cancelSalawatNotification(this);
             String prayerKey = intent.getStringExtra("prayer_key");
             String prayerNameAr = intent.getStringExtra("prayer_name");
             String prayerTime12 = intent.getStringExtra("prayer_time12");
@@ -341,6 +353,7 @@ public class MihrabAudioService extends Service {
 
         if (ACTION_PLAY_SALAWAT.equals(action)) {
             currentMode = "salawat";
+            salawatPlaying = true;
             String sheikhName = intent.getStringExtra("sheikh_name");
             String formulaAr = intent.getStringExtra("formula_text");
             String primaryAsset = intent.getStringExtra("asset_path");
@@ -366,6 +379,7 @@ public class MihrabAudioService extends Service {
 
         if (ACTION_PLAY_PRE_ADHAN.equals(action)) {
             currentMode = "pre_adhan";
+            prayerAlertPlaying = true;
             String prayerNameAr = intent.getStringExtra("prayer_name");
             int reminderMinutes = intent.getIntExtra("reminder_minutes", 10);
             String cityNameAr = intent.getStringExtra("city_name");
@@ -395,6 +409,7 @@ public class MihrabAudioService extends Service {
 
         if (ACTION_PLAY_IQAMA.equals(action)) {
             currentMode = "iqama";
+            prayerAlertPlaying = true;
             String prayerKey = intent.getStringExtra("prayer_key");
             String prayerNameAr = intent.getStringExtra("prayer_name");
             String cityNameAr = intent.getStringExtra("city_name");
@@ -632,6 +647,11 @@ public class MihrabAudioService extends Service {
         adhanPositionMs = 0;
         adhanDurationMs = 0;
         adhanCompleted = completed;
+    }
+
+    private void resetAuxPlaybackState() {
+        salawatPlaying = false;
+        prayerAlertPlaying = false;
     }
 
     private void startAdhanReplay() {
@@ -1204,8 +1224,8 @@ public class MihrabAudioService extends Service {
     }
 
     private void stopSelfCleanly(boolean removeNotification) {
-        boolean naturalAdhanFinish =
-            !removeNotification && ("adhan".equals(currentMode) || "dua".equals(currentMode));
+        boolean wasAdhanOrDua = "adhan".equals(currentMode) || "dua".equals(currentMode);
+        boolean naturalAdhanFinish = !removeNotification && wasAdhanOrDua;
         activePlaybackToken++;
         mainHandler.removeCallbacksAndMessages(null);
         stopSafetyRunnable = null;
@@ -1213,6 +1233,7 @@ public class MihrabAudioService extends Service {
         adhanProgressRunnable = null;
         resetAsmaState();
         resetAdhanState(naturalAdhanFinish);
+        resetAuxPlaybackState();
         currentMode = "";
         releaseMediaPlayer();
         releaseWakeLock();
@@ -1226,6 +1247,16 @@ public class MihrabAudioService extends Service {
         } catch (Exception ignored) {
             // ignore
         }
+        if (wasAdhanOrDua) {
+            BackgroundReminderScheduler.markAdhanSessionCompleted(this, 0L);
+            boolean shouldDeliverDeferred = naturalAdhanFinish
+                ? BackgroundReminderScheduler.isSalawatDueOrDeferred(this)
+                : BackgroundReminderScheduler.isSalawatDeferredPending(this);
+            if (!MainActivity.isAppInForeground && shouldDeliverDeferred) {
+                BackgroundReminderScheduler.setSalawatDeferredPending(this, true);
+                BackgroundReminderScheduler.scheduleDeferredSalawatAfterAdhan(this, 3_500L);
+            }
+        }
         stopSelf();
     }
 
@@ -1238,6 +1269,7 @@ public class MihrabAudioService extends Service {
         adhanProgressRunnable = null;
         resetAsmaState();
         resetAdhanState(false);
+        resetAuxPlaybackState();
         currentMode = "";
         releaseMediaPlayer();
         releaseWakeLock();

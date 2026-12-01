@@ -1247,9 +1247,22 @@ class AdhanPlayerManager {
               void this.playDua(this.duaReciter);
             }
           }, 1000);
+        } else if (!shouldAutoPlayDua && this.activeType !== 'dua' && typeof window !== 'undefined') {
+          window.dispatchEvent(
+            new CustomEvent('mihrab_adhan_session_finished', {
+              detail: { prayerKey: finishedPrayerKey, stage: 'adhan' },
+            })
+          );
         }
       } else if (finishedType === 'dua') {
         this.listeners.forEach((l) => l.onDuaEnded?.());
+        if (typeof window !== 'undefined') {
+          window.dispatchEvent(
+            new CustomEvent('mihrab_adhan_session_finished', {
+              detail: { prayerKey: finishedPrayerKey, stage: 'dua' },
+            })
+          );
+        }
       } else if (finishedType === 'adhkar') {
         this.listeners.forEach((l) => l.onAdhkarEnded?.());
       }
@@ -1453,8 +1466,19 @@ class AdhanPlayerManager {
       window.clearTimeout(this.autoDuaTimeoutId);
       this.autoDuaTimeoutId = null;
     }
+    this.salawatPlayNonce++;
+    if (this.salawatTimeoutId !== null) {
+      window.clearTimeout(this.salawatTimeoutId);
+      this.salawatTimeoutId = null;
+    }
+    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+      window.speechSynthesis.cancel();
+    }
     if (typeof window !== 'undefined') {
       window.dispatchEvent(new CustomEvent('mihrab_stop_background_media'));
+      window.dispatchEvent(
+        new CustomEvent('mihrab_adhan_started', { detail: { prayerKey } })
+      );
     }
     if (this.preAdhanAudio && !this.preAdhanAudio.paused) {
       this.preAdhanAudio.pause();
@@ -1508,6 +1532,15 @@ class AdhanPlayerManager {
     if (this.autoDuaTimeoutId !== null) {
       window.clearTimeout(this.autoDuaTimeoutId);
       this.autoDuaTimeoutId = null;
+    }
+    this.salawatPlayNonce++;
+    if (this.salawatTimeoutId !== null) {
+      window.clearTimeout(this.salawatTimeoutId);
+      this.salawatTimeoutId = null;
+    }
+    if (this.salawatAudio && !this.salawatAudio.paused) {
+      this.salawatAudio.pause();
+      this.salawatAudio.currentTime = 0;
     }
     if (this.urlRetryTimeoutId !== null) {
       window.clearTimeout(this.urlRetryTimeoutId);
@@ -1964,6 +1997,11 @@ class AdhanPlayerManager {
     }
 
     // Pause any overlapping lower-priority audio cleanly before playing prayer preparation alert
+    this.salawatPlayNonce++;
+    if (this.salawatTimeoutId !== null) {
+      window.clearTimeout(this.salawatTimeoutId);
+      this.salawatTimeoutId = null;
+    }
     if (this.salawatAudio && !this.salawatAudio.paused) {
       this.salawatAudio.pause();
       this.salawatAudio.currentTime = 0;
@@ -2061,6 +2099,11 @@ class AdhanPlayerManager {
     if (this.audio && !this.audio.paused && this.activeType !== 'adhan' && this.activeType !== 'dua') {
       this.audio.pause();
       this.audio.currentTime = 0;
+    }
+    this.salawatPlayNonce++;
+    if (this.salawatTimeoutId !== null) {
+      window.clearTimeout(this.salawatTimeoutId);
+      this.salawatTimeoutId = null;
     }
     if (this.salawatAudio && !this.salawatAudio.paused) {
       this.salawatAudio.pause();
@@ -2348,12 +2391,26 @@ class AdhanPlayerManager {
       utterance.onend = () => {
         this.setState('idle', 'none');
         this.listeners.forEach((l) => l.onDuaEnded?.());
+        if (typeof window !== 'undefined') {
+          window.dispatchEvent(
+            new CustomEvent('mihrab_adhan_session_finished', {
+              detail: { prayerKey: this.currentPrayerKey, stage: 'dua' },
+            })
+          );
+        }
       };
 
       utterance.onerror = (e) => {
         console.warn('Speech synthesis error:', e);
         this.setState('idle', 'none');
         this.listeners.forEach((l) => l.onDuaEnded?.());
+        if (typeof window !== 'undefined') {
+          window.dispatchEvent(
+            new CustomEvent('mihrab_adhan_session_finished', {
+              detail: { prayerKey: this.currentPrayerKey, stage: 'dua' },
+            })
+          );
+        }
       };
 
       window.speechSynthesis.speak(utterance);
@@ -2361,6 +2418,13 @@ class AdhanPlayerManager {
       console.warn('Speech synthesis exception:', err);
       this.setState('idle', 'none');
       this.listeners.forEach((l) => l.onDuaEnded?.());
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(
+          new CustomEvent('mihrab_adhan_session_finished', {
+            detail: { prayerKey: this.currentPrayerKey, stage: 'dua' },
+          })
+        );
+      }
     }
   }
 
@@ -3018,6 +3082,24 @@ class AdhanPlayerManager {
       this.currentAsmaProfile.outroOffsetSec
     );
     this.seekAsmaAllah(ratio);
+  }
+
+  public stopSalawat(): void {
+    this.salawatPlayNonce++;
+    if (this.salawatTimeoutId !== null) {
+      window.clearTimeout(this.salawatTimeoutId);
+      this.salawatTimeoutId = null;
+    }
+    if (this.salawatAudio) {
+      this.salawatAudio.pause();
+      this.salawatAudio.currentTime = 0;
+    }
+    if (this.activeType === 'salawat') {
+      if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+        window.speechSynthesis.cancel();
+      }
+      this.setState('idle', 'none');
+    }
   }
 
   public stopAsmaAllah(): void {

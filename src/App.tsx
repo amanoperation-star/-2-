@@ -30,6 +30,7 @@ import { AsmaAllahSection } from './components/AsmaAllahSection';
 import {
   clearSchedulerFiredPrefix,
   createPrecisionClockTicker,
+  evaluateAdhanSalawatConflict,
   evaluateDuePrayerEvents,
   hasSchedulerFired,
   isAdhkarDueInWindow,
@@ -87,6 +88,7 @@ import {
   NativeBackgroundReliabilityStatus,
   consumeNativeLaunchAction,
   controlNativeAdhan,
+  getNativeAdhanPlaybackState,
   getNativeBackgroundReliabilityStatus,
   getNativeNotificationPermission,
   getNativeWidgetInteractiveState,
@@ -168,6 +170,7 @@ import {
   saveQuietModeState,
   shouldSuppressGeneralNotification,
   shouldSuppressPrayerAudioOrAlert,
+  shouldSuppressScheduledAdhkar,
 } from './utils/quietModeData';
 import {
   ADHAN_SOURCES,
@@ -302,10 +305,7 @@ export default function App() {
       const saved = Number(localStorage.getItem('mihrab_audio_volume'));
       return Number.isFinite(saved) && saved >= 0 && saved <= 100 ? saved : 80;
     })(),
-    notificationsEnabled:
-      typeof window !== 'undefined' && localStorage.getItem('mihrab_notifications_enabled') !== null
-        ? localStorage.getItem('mihrab_notifications_enabled') === 'true'
-        : true,
+    notificationsEnabled: true,
     theme: loadSavedTheme(),
     autoLocation:
       typeof window !== 'undefined' && localStorage.getItem(GPS_AUTO_LOCATION_STORAGE_KEY) === 'true',
@@ -537,10 +537,7 @@ export default function App() {
       const saved = Number(localStorage.getItem('suhoor_reminder_minutes'));
       return !Number.isNaN(saved) && saved >= 5 && saved <= 240 ? Math.round(saved) : 45;
     })(),
-    meetingModeEnabled:
-      typeof window !== 'undefined' && localStorage.getItem('meeting_mode_enabled') !== null
-        ? localStorage.getItem('meeting_mode_enabled') === 'true'
-        : false,
+    meetingModeEnabled: false,
     ...loadAutoThemeDefaults(),
     ...(() => {
       const fp = loadFastingPreferences();
@@ -908,9 +905,73 @@ export default function App() {
   const duhaBannerOpenRef = React.useRef<boolean>(false);
   const settingsRef = React.useRef(settings);
   settingsRef.current = settings;
+  const prayerTimesRef = React.useRef(prayerTimes);
+  prayerTimesRef.current = prayerTimes;
+  const fullScreenAdhanOpenRef = React.useRef<boolean>(false);
+  fullScreenAdhanOpenRef.current = fullScreenAdhanState.isOpen;
+  const deferredSalawatPendingRef = React.useRef<boolean>(false);
+  const lastCompletedAdhanTargetMsRef = React.useRef<number>(0);
+  const salawatResumeAfterMsRef = React.useRef<number>(0);
   const playDuhaVerseAudioRef = React.useRef<
     (verse: DuhaSunriseVerse, reciter: DuhaVerseReciterInfo, continuous?: boolean) => void
   >(() => {});
+
+  const dismissActiveSalawatForAdhan = useCallback(() => {
+    adhanPlayer.stopSalawat();
+    setActiveSalawatToast(null);
+    void backgroundService.cancelSalawatNotification();
+  }, []);
+
+  useEffect(() => {
+    let resumeCheckTimer: number | null = null;
+
+    const onAdhanStarted = () => {
+      dismissActiveSalawatForAdhan();
+    };
+
+    const onAdhanSessionFinished = (evt: Event) => {
+      const detail = (evt as CustomEvent<{ prayerKey?: string; stage?: string }>).detail;
+      const nowMs = Date.now();
+      const nowDate = new Date(nowMs);
+      const times = prayerTimesRef.current;
+      const pKey = detail?.prayerKey as Exclude<PrayerName, 'sunrise'> | undefined;
+      if (pKey && times[pKey]) {
+        let bestEpoch = 0;
+        let bestDist = Infinity;
+        for (const offset of [-1, 0, 1]) {
+          const ep = parsePrayerTimeEpoch(nowDate, times[pKey], offset);
+          if (ep !== null && ep <= nowMs + 60_000) {
+            const dist = Math.abs(nowMs - ep);
+            if (dist < bestDist && dist <= 20 * 60_000) {
+              bestDist = dist;
+              bestEpoch = ep;
+            }
+          }
+        }
+        if (bestEpoch > 0) {
+          lastCompletedAdhanTargetMsRef.current = bestEpoch;
+        }
+      }
+      salawatResumeAfterMsRef.current = nowMs + 3000;
+      if (resumeCheckTimer !== null) {
+        window.clearTimeout(resumeCheckTimer);
+      }
+      resumeCheckTimer = window.setTimeout(() => {
+        resumeCheckTimer = null;
+        window.dispatchEvent(new CustomEvent('mihrab_salawat_check_now'));
+      }, 3100);
+    };
+
+    window.addEventListener('mihrab_adhan_started', onAdhanStarted);
+    window.addEventListener('mihrab_adhan_session_finished', onAdhanSessionFinished);
+    return () => {
+      if (resumeCheckTimer !== null) {
+        window.clearTimeout(resumeCheckTimer);
+      }
+      window.removeEventListener('mihrab_adhan_started', onAdhanStarted);
+      window.removeEventListener('mihrab_adhan_session_finished', onAdhanSessionFinished);
+    };
+  }, [dismissActiveSalawatForAdhan]);
 
   useEffect(() => {
     duhaBannerOpenRef.current = Boolean(duhaSunriseBanner);
@@ -1025,7 +1086,8 @@ export default function App() {
   // Scheduled Morning/Evening Adhkar using precision ticker + catch-up window
   useEffect(() => {
     const checkAdhkarSchedule = (now: Date) => {
-      const quietSuppressed = shouldSuppressGeneralNotification(loadQuietModeState(), now);
+      const quietSuppressed = shouldSuppressScheduledAdhkar(loadQuietModeState(), now);
+      if (quietSuppressed) return;
       const nowMs = now.getTime();
       const dateKey = toSchedulerDateKey(now);
 
@@ -1039,7 +1101,7 @@ export default function App() {
         ) {
           markSchedulerFired(trigKey);
           triggerScheduledAdhkarPopup('morning', settings.morningAdhkarTime, {
-            quietSuppressed,
+            quietSuppressed: false,
           });
         }
       }
@@ -1054,7 +1116,7 @@ export default function App() {
         ) {
           markSchedulerFired(trigKey);
           triggerScheduledAdhkarPopup('evening', settings.eveningAdhkarTime, {
-            quietSuppressed,
+            quietSuppressed: false,
           });
         }
       }
@@ -1435,6 +1497,7 @@ export default function App() {
         isha: 'العشاء',
       };
       const resolvedName = customNameAr || defaultNames[targetKey] || fallback.nameAr;
+      dismissActiveSalawatForAdhan();
       void adhanPlayer.unlockAudio();
       if (
         !isSimulation &&
@@ -1462,6 +1525,7 @@ export default function App() {
       currentLocation.nameAr,
       settings.adhanBannerNotificationEnabled,
       settings.notificationMosqueTheme,
+      dismissActiveSalawatForAdhan,
     ]
   );
 
@@ -2325,19 +2389,20 @@ export default function App() {
       }
     };
 
-    const maybeTriggerSalawat = () => {
-      if (cancelled || !nativeHydrated) return;
+    let isTriggerInFlight = false;
+
+    const maybeTriggerSalawat = async () => {
+      if (cancelled || !nativeHydrated || isTriggerInFlight) return;
 
       const now = new Date();
       const nowMs = now.getTime();
 
-      if (quietEnabled && isWithinPeriodicQuietHours(now, quietStart, quietEnd)) {
-        return;
-      }
-      if (scheduleEnabled && !isWithinTimeWindow(now, scheduleStart, scheduleEnd)) {
-        return;
-      }
-      if (shouldSuppressGeneralNotification(loadQuietModeState(), now)) {
+      if (
+        (quietEnabled && isWithinPeriodicQuietHours(now, quietStart, quietEnd)) ||
+        (scheduleEnabled && !isWithinTimeWindow(now, scheduleStart, scheduleEnd)) ||
+        shouldSuppressGeneralNotification(loadQuietModeState(), now)
+      ) {
+        deferredSalawatPendingRef.current = false;
         return;
       }
 
@@ -2350,14 +2415,72 @@ export default function App() {
 
       const effectiveAnchorMs = Math.max(storedAnchorMs, salawatConfigUpdatedAtRef.current);
       const baselineMs = Math.max(effectiveAnchorMs, lastFiredMs);
-      if (nowMs < baselineMs + intervalMs) {
+      const isIntervalDue = nowMs >= baselineMs + intervalMs;
+      const isDeferredDue = deferredSalawatPendingRef.current;
+
+      if (!isIntervalDue && !isDeferredDue) {
+        return;
+      }
+
+      const currentPlayerType = adhanPlayer.getActiveType();
+      const currentPlayerState = adhanPlayer.getState();
+      const isWebAdhanOrPrayerBusy =
+        fullScreenAdhanOpenRef.current ||
+        ((currentPlayerState === 'playing' || currentPlayerState === 'loading') &&
+          (currentPlayerType === 'adhan' ||
+            currentPlayerType === 'dua' ||
+            currentPlayerType === 'pre_adhan_reminder' ||
+            currentPlayerType === 'iqama'));
+
+      const conflict = evaluateAdhanSalawatConflict({
+        nowMs,
+        prayerTimes: prayerTimesRef.current,
+        settings: settingsRef.current,
+        completedAdhanTargetMs: lastCompletedAdhanTargetMsRef.current,
+      });
+
+      const inCalmResumePause = nowMs < salawatResumeAfterMsRef.current;
+
+      if (isWebAdhanOrPrayerBusy || conflict.blocked || inCalmResumePause) {
+        deferredSalawatPendingRef.current = true;
+        return;
+      }
+
+      if (isNativeAndroidApp()) {
+        isTriggerInFlight = true;
+        try {
+          const nativeAdhanState = await getNativeAdhanPlaybackState();
+          if (cancelled) return;
+          if (nativeAdhanState?.active) {
+            deferredSalawatPendingRef.current = true;
+            return;
+          }
+        } catch {
+          // ignore bridge inspection errors
+        } finally {
+          isTriggerInFlight = false;
+        }
+      }
+
+      // Re-check Quiet Mode / Adhan status after async native check
+      const afterNow = new Date();
+      const afterNowMs = afterNow.getTime();
+      if (
+        cancelled ||
+        fullScreenAdhanOpenRef.current ||
+        afterNowMs < salawatResumeAfterMsRef.current ||
+        (quietEnabled && isWithinPeriodicQuietHours(afterNow, quietStart, quietEnd)) ||
+        (scheduleEnabled && !isWithinTimeWindow(afterNow, scheduleStart, scheduleEnd)) ||
+        shouldSuppressGeneralNotification(loadQuietModeState(), afterNow)
+      ) {
         return;
       }
 
       // If Sheikh Sayed Al-Naqshabandi (or another Salawat track) is still playing, do not cut it off or chain immediately
       if (adhanPlayer.getActiveType() === 'salawat' && adhanPlayer.getState() !== 'idle') {
-        writeStoredTimestampMs(SALAWAT_LAST_FIRED_STORAGE_KEY, nowMs);
-        void recordNativeSalawatFired(nowMs);
+        deferredSalawatPendingRef.current = false;
+        writeStoredTimestampMs(SALAWAT_LAST_FIRED_STORAGE_KEY, afterNowMs);
+        void recordNativeSalawatFired(afterNowMs);
         return;
       }
 
@@ -2365,8 +2488,9 @@ export default function App() {
         isAutoTrigger: true,
       });
       if (spokenProfile) {
-        writeStoredTimestampMs(SALAWAT_LAST_FIRED_STORAGE_KEY, nowMs);
-        void recordNativeSalawatFired(nowMs);
+        deferredSalawatPendingRef.current = false;
+        writeStoredTimestampMs(SALAWAT_LAST_FIRED_STORAGE_KEY, afterNowMs);
+        void recordNativeSalawatFired(afterNowMs);
         setActiveSalawatToast(spokenProfile);
         void backgroundService.sendSalawatNotification(
           spokenProfile.nameAr,
@@ -2379,25 +2503,32 @@ export default function App() {
     const boot = async () => {
       await syncNativeSalawatTimestamp();
       if (!cancelled) {
-        maybeTriggerSalawat();
+        void maybeTriggerSalawat();
       }
     };
     void boot();
 
-    const timer = window.setInterval(maybeTriggerSalawat, 1000);
+    const timer = window.setInterval(() => {
+      void maybeTriggerSalawat();
+    }, 1000);
     const onVisibilityOrFocus = () => {
       if (typeof document !== 'undefined' && !document.hidden) {
         void boot();
       }
     };
+    const onImmediateCheck = () => {
+      void maybeTriggerSalawat();
+    };
     window.addEventListener('focus', onVisibilityOrFocus);
     document.addEventListener('visibilitychange', onVisibilityOrFocus);
+    window.addEventListener('mihrab_salawat_check_now', onImmediateCheck);
 
     return () => {
       cancelled = true;
       window.clearInterval(timer);
       window.removeEventListener('focus', onVisibilityOrFocus);
       document.removeEventListener('visibilitychange', onVisibilityOrFocus);
+      window.removeEventListener('mihrab_salawat_check_now', onImmediateCheck);
     };
   }, [
     settings.salawatEnabled,
@@ -2910,6 +3041,7 @@ export default function App() {
       markSchedulerFired(evt.dedupKey);
 
       if (evt.type === 'adhan') {
+        dismissActiveSalawatForAdhan();
         if (settings.meetingModeEnabled) {
           adhanPlayer.stop();
           if (typeof navigator !== 'undefined' && 'vibrate' in navigator) {

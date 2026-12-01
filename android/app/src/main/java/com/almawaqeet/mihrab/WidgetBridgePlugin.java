@@ -370,6 +370,24 @@ public class WidgetBridgePlugin extends Plugin {
     }
 
     @PluginMethod
+    public void cancelSalawatNotificationNow(PluginCall call) {
+        Context context = getContext();
+        try {
+            PrayerNotificationHelper.cancelSalawatNotification(context);
+            if (MihrabAudioService.isSalawatPlaying()) {
+                Intent stopIntent = new Intent(context, MihrabAudioService.class);
+                stopIntent.setAction(MihrabAudioService.ACTION_STOP);
+                context.startService(stopIntent);
+            }
+        } catch (Throwable ignored) {
+            // ignore
+        }
+        JSObject res = new JSObject();
+        res.put("cancelled", true);
+        call.resolve(res);
+    }
+
+    @PluginMethod
     public void showPreAdhanNotificationNow(PluginCall call) {
         Context context = getContext();
         String prayerNameAr = call.getString("prayerNameAr", "الصلاة");
@@ -718,6 +736,7 @@ public class WidgetBridgePlugin extends Plugin {
                     stopIntent.setAction(MihrabAudioService.ACTION_STOP);
                     context.startService(stopIntent);
                 }
+                BackgroundReminderScheduler.markAdhanSessionCompleted(context, 0L);
                 PrayerNotificationHelper.cancelAdhanNotification(context);
                 ok = true;
             } else if (MihrabAudioService.isAdhanServiceActive()) {

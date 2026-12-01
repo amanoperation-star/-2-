@@ -353,10 +353,22 @@ public class BackgroundAlarmReceiver extends BroadcastReceiver {
             }
         }
 
+        // Dismiss any active Salawat notification immediately when Adhan triggers
+        PrayerNotificationHelper.cancelSalawatNotification(context);
+
         boolean screenOffOrLocked = isScreenOffOrLocked(context);
 
         // If user is actively viewing Mihrab with screen unlocked right now, hand off to React FullScreenAdhanModal
         if (!isTest && MainActivity.isAppInForeground && !screenOffOrLocked) {
+            if (MihrabAudioService.isSalawatPlaying()) {
+                try {
+                    Intent stopSalawat = new Intent(context, MihrabAudioService.class);
+                    stopSalawat.setAction(MihrabAudioService.ACTION_STOP);
+                    context.startService(stopSalawat);
+                } catch (Exception ignored) {
+                    // ignore
+                }
+            }
             if (adhanBannerEnabled) {
                 PrayerNotificationHelper.showAdhanFullScreenNotification(
                     context,
@@ -378,6 +390,15 @@ public class BackgroundAlarmReceiver extends BroadcastReceiver {
         }
 
         if (meetingMode && !isTest) {
+            if (MihrabAudioService.isSalawatPlaying()) {
+                try {
+                    Intent stopSalawat = new Intent(context, MihrabAudioService.class);
+                    stopSalawat.setAction(MihrabAudioService.ACTION_STOP);
+                    context.startService(stopSalawat);
+                } catch (Exception ignored) {
+                    // ignore
+                }
+            }
             triggerGentleVibration(context);
             PrayerNotificationHelper.showAdhanFullScreenNotification(
                 context,
@@ -531,8 +552,30 @@ public class BackgroundAlarmReceiver extends BroadcastReceiver {
                         || !BackgroundReminderScheduler.isNowWithinSalawatAllowedHours(context)
                 )
         ) {
+            BackgroundReminderScheduler.setSalawatDeferredPending(context, false);
             BackgroundReminderScheduler.scheduleNextSalawatNoAdvance(context);
             return;
+        }
+
+        // Prevent overlap if inside 5-minute pre-Adhan guard window, active Adhan/Dua, or Pre-Adhan/Iqama audio
+        if (!isTest) {
+            boolean adhanOrPrayerAudioBusy =
+                MihrabAudioService.isAdhanServiceActive()
+                    || MihrabAudioService.isPrayerAlertAudioActive();
+            long[] conflictWindow = BackgroundReminderScheduler.findActiveAdhanConflictWindow(
+                context,
+                root,
+                nowMs
+            );
+            if (adhanOrPrayerAudioBusy || conflictWindow != null) {
+                BackgroundReminderScheduler.setSalawatDeferredPending(context, true);
+                PrayerNotificationHelper.cancelSalawatNotification(context);
+                long fallbackRetryAt = adhanOrPrayerAudioBusy
+                    ? (nowMs + 90_000L)
+                    : conflictWindow[1];
+                BackgroundReminderScheduler.scheduleSalawatRetryAt(context, fallbackRetryAt);
+                return;
+            }
         }
 
         // If user is currently actively looking inside Mihrab, React handles the in-app Salawat voice & toast
@@ -542,12 +585,14 @@ public class BackgroundAlarmReceiver extends BroadcastReceiver {
         }
 
         if (!isTest) {
+            boolean wasDeferred = BackgroundReminderScheduler.isSalawatDeferredPending(context);
             long baselineMs = BackgroundReminderScheduler.getSalawatBaselineMs(context, root);
             long minIntervalMs = intervalMins * 60_000L;
-            if (baselineMs > 0L && nowMs < baselineMs + minIntervalMs - 15_000L) {
+            if (!wasDeferred && baselineMs > 0L && nowMs < baselineMs + minIntervalMs - 15_000L) {
                 BackgroundReminderScheduler.scheduleNextSalawatNoAdvance(context);
                 return;
             }
+            BackgroundReminderScheduler.setSalawatDeferredPending(context, false);
             BackgroundReminderScheduler.recordSalawatFired(context, nowMs);
         }
 
@@ -982,11 +1027,19 @@ public class BackgroundAlarmReceiver extends BroadcastReceiver {
             }
         }
 
+        long nowMs = System.currentTimeMillis();
+        boolean iqamaQuietSuppressed = isQuietModeSuppressingPrayer(root, prayerKey, nowMs);
+        if (!iqamaQuietSuppressed && root != null) {
+            JSONObject qm = root.optJSONObject("quietMode");
+            if (isQuietNow(qm, nowMs) && qm != null && !qm.optBoolean("exemptIqama", true)) {
+                iqamaQuietSuppressed = true;
+            }
+        }
         if (
             !isTest
                 && (
                     (!notificationsEnabled && !autoPlayEnabled)
-                        || isQuietModeSuppressingPrayer(root, prayerKey, System.currentTimeMillis())
+                        || iqamaQuietSuppressed
                 )
         ) {
             return;
@@ -1436,13 +1489,13 @@ public class BackgroundAlarmReceiver extends BroadcastReceiver {
         }
     }
 
-    private static boolean isQuietModeSuppressingGeneral(JSONObject root, long nowMs) {
+    public static boolean isQuietModeSuppressingGeneral(JSONObject root, long nowMs) {
         if (root == null) return false;
         JSONObject quietMode = root.optJSONObject("quietMode");
         return isQuietNow(quietMode, nowMs);
     }
 
-    private static boolean isQuietModeSuppressingPrayer(JSONObject root, String prayerKey, long nowMs) {
+    public static boolean isQuietModeSuppressingPrayer(JSONObject root, String prayerKey, long nowMs) {
         if (root == null) return false;
         JSONObject quietMode = root.optJSONObject("quietMode");
         if (!isQuietNow(quietMode, nowMs)) return false;
@@ -1452,6 +1505,17 @@ public class BackgroundAlarmReceiver extends BroadcastReceiver {
         }
         if ("fajr_only".equals(policy)) {
             return !"fajr".equals(prayerKey);
+        }
+        if ("custom".equals(policy)) {
+            if ("sunrise".equals(prayerKey)) return true;
+            JSONArray customArr = quietMode != null ? quietMode.optJSONArray("customExemptPrayers") : null;
+            if (customArr == null || customArr.length() == 0) return true;
+            for (int i = 0; i < customArr.length(); i++) {
+                if (prayerKey != null && prayerKey.equals(customArr.optString(i, ""))) {
+                    return false;
+                }
+            }
+            return true;
         }
         return true;
     }

@@ -1,5 +1,6 @@
 // Service for Screen Wake Lock API and Browser Web Notifications
 import {
+  cancelNativeSalawatNotification,
   getNativeNotificationPermission,
   isNativeAndroidApp,
   requestNativeNotificationPermission,
@@ -362,6 +363,35 @@ class BackgroundService {
       return true;
     } catch {
       return false;
+    }
+  }
+
+  public async cancelSalawatNotification(): Promise<void> {
+    if (typeof window === 'undefined') return;
+    if (isNativeAndroidApp()) {
+      await cancelNativeSalawatNotification();
+      return;
+    }
+    try {
+      if ('serviceWorker' in navigator) {
+        const reg = await navigator.serviceWorker.getRegistration();
+        if (reg && typeof reg.getNotifications === 'function') {
+          const list = await reg.getNotifications();
+          for (const item of list) {
+            const tag = item.tag || '';
+            const type = (item.data as { type?: string } | undefined)?.type;
+            if (
+              tag === 'mihrab-salawat-reminder' ||
+              tag.startsWith('mihrab-salawat-test-') ||
+              type === 'salawat'
+            ) {
+              item.close();
+            }
+          }
+        }
+      }
+    } catch {
+      // ignore service worker notification cleanup issues
     }
   }
 

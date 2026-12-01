@@ -193,6 +193,12 @@ export const FullScreenAdhanModal: React.FC<FullScreenAdhanModalProps> = ({
     setNativeReciterLabel('');
     setAutoCloseCountdown(null);
 
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(
+        new CustomEvent('mihrab_adhan_started', { detail: { prayerKey } })
+      );
+    }
+
     const activeSettings = settingsRef.current;
     const isFajr = prayerKey === 'fajr';
     const reciterToPlay = resolvePrayerReciter(activeSettings, prayerKey);
@@ -267,6 +273,13 @@ export const FullScreenAdhanModal: React.FC<FullScreenAdhanModalProps> = ({
       ) {
         setAudioProgress(100);
         autoCloseStartedRef.current = true;
+        if (typeof window !== 'undefined') {
+          window.dispatchEvent(
+            new CustomEvent('mihrab_adhan_session_finished', {
+              detail: { prayerKey, stage: 'dua' },
+            })
+          );
+        }
         triggerAutoClose();
       }
     };
@@ -441,6 +454,13 @@ export const FullScreenAdhanModal: React.FC<FullScreenAdhanModalProps> = ({
       void controlNativeAdhan('stop');
     }
     adhanPlayer.stop();
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(
+        new CustomEvent('mihrab_adhan_session_finished', {
+          detail: { prayerKey, stage },
+        })
+      );
+    }
     onClose();
   };
 
@@ -455,12 +475,19 @@ export const FullScreenAdhanModal: React.FC<FullScreenAdhanModalProps> = ({
           void controlNativeAdhan('stop');
         }
         adhanPlayer.stop();
+        if (typeof window !== 'undefined') {
+          window.dispatchEvent(
+            new CustomEvent('mihrab_adhan_session_finished', {
+              detail: { prayerKey, stage },
+            })
+          );
+        }
         onClose();
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [isOpen, onClose]);
+  }, [isOpen, onClose, prayerKey, stage]);
 
   if (!isOpen) return null;
 

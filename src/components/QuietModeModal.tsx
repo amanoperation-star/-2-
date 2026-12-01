@@ -7,6 +7,7 @@ import {
   Clock,
   Heart,
   Moon,
+  MoonStar,
   Plus,
   ShieldAlert,
   Sparkles,
@@ -18,7 +19,10 @@ import {
 import { UserSettings } from '../types';
 import { toArabicDigits } from '../utils/khatmaData';
 import { adhanPlayer } from '../utils/audioAdhan';
+import { controlNativeAdhan, isNativeAndroidApp } from '../utils/nativeAndroidBridge';
+import { formatQuietTime12Ar } from '../utils/periodicQuietHours';
 import {
+  ExemptPrayerKey,
   QuietExceptionPolicy,
   QuietModeEvaluation,
   QuietModeState,
@@ -40,6 +44,22 @@ interface QuietModeModalProps {
 }
 
 const INTERVAL_OPTIONS: Array<5 | 10 | 15 | 30 | 60> = [5, 10, 15, 30, 60];
+
+const EXEMPT_PRAYER_OPTIONS: Array<{ key: ExemptPrayerKey; label: string }> = [
+  { key: 'fajr', label: 'الفجر' },
+  { key: 'dhuhr', label: 'الظهر' },
+  { key: 'asr', label: 'العصر' },
+  { key: 'maghrib', label: 'المغرب' },
+  { key: 'isha', label: 'العشاء' },
+];
+
+function silenceActivePlaybackImmediately(): void {
+  adhanPlayer.stop();
+  adhanPlayer.stopQiyamRecitation();
+  if (isNativeAndroidApp()) {
+    void controlNativeAdhan('stop');
+  }
+}
 
 export const QuietModeModal: React.FC<QuietModeModalProps> = ({
   isOpen,
@@ -70,11 +90,35 @@ export const QuietModeModal: React.FC<QuietModeModalProps> = ({
   if (!isOpen) return null;
 
   const salawatActive = settings.salawatEnabled !== false;
+  const salawatScheduleEnabled = Boolean(settings.salawatScheduleEnabled);
+  const salawatStartTime = settings.salawatStartTime || '07:00';
+  const salawatEndTime = settings.salawatEndTime || '22:00';
+
   const periodicActive = Boolean(settings.periodicReminderEnabled);
   const periodicSoundActive = settings.periodicReminderSoundEnabled !== false;
 
+  const periodicQuietEnabled = settings.periodicQuietHoursEnabled ?? true;
+  const periodicQuietStart = settings.periodicQuietStart || '23:00';
+  const periodicQuietEnd = settings.periodicQuietEnd || '06:00';
+
+  const asmaEnabled = settings.asmaAllahEnabled !== false;
+  const asmaRespectQuietHours = settings.asmaAllahRespectQuietHours ?? true;
+
+  const customExemptPrayers: ExemptPrayerKey[] = Array.isArray(quietState.customExemptPrayers)
+    ? quietState.customExemptPrayers
+    : ['fajr'];
+
   const handleToggleManualQuiet = () => {
-    adhanPlayer.playChime();
+    const turningOff =
+      quietState.manualActive ||
+      (quietState.pauseUntilMs !== null && quietState.pauseUntilMs > Date.now());
+
+    if (turningOff) {
+      adhanPlayer.playChime();
+    } else {
+      silenceActivePlaybackImmediately();
+    }
+
     onUpdateQuietState((prev) => {
       if (prev.manualActive || (prev.pauseUntilMs && prev.pauseUntilMs > Date.now())) {
         return {
@@ -92,7 +136,7 @@ export const QuietModeModal: React.FC<QuietModeModalProps> = ({
   };
 
   const handleQuickPauseMinutes = (minutes: number, labelAr: string) => {
-    adhanPlayer.playChime();
+    silenceActivePlaybackImmediately();
     const untilMs = Date.now() + minutes * 60 * 1000;
     onUpdateQuietState((prev) => ({
       ...prev,
@@ -103,7 +147,7 @@ export const QuietModeModal: React.FC<QuietModeModalProps> = ({
   };
 
   const handleQuickPauseUntilFajr = () => {
-    adhanPlayer.playChime();
+    silenceActivePlaybackImmediately();
     const { untilMs, labelAr } = computeUntilFajrTimestamp(fajrTimeStr, new Date());
     onUpdateQuietState((prev) => ({
       ...prev,
@@ -114,6 +158,7 @@ export const QuietModeModal: React.FC<QuietModeModalProps> = ({
   };
 
   const handleClearQuickPause = () => {
+    adhanPlayer.playChime();
     onUpdateQuietState((prev) => ({
       ...prev,
       pauseUntilMs: null,
@@ -171,7 +216,28 @@ export const QuietModeModal: React.FC<QuietModeModalProps> = ({
     }));
   };
 
+  const handleToggleCustomExemptPrayer = (prayerKey: ExemptPrayerKey) => {
+    onUpdateQuietState((prev) => {
+      const current: ExemptPrayerKey[] = Array.isArray(prev.customExemptPrayers)
+        ? prev.customExemptPrayers
+        : ['fajr'];
+      const exists = current.includes(prayerKey);
+      const next: ExemptPrayerKey[] = exists
+        ? current.filter((k) => k !== prayerKey)
+        : [...current, prayerKey];
+      return {
+        ...prev,
+        exceptionPolicy: 'custom',
+        customExemptPrayers: next,
+      };
+    });
+  };
+
   const untilFajrPreview = formatTime12ArShort(fajrTimeStr);
+  const currentPolicySummary = getExceptionPolicyLabelAr(
+    quietState.exceptionPolicy,
+    quietState.customExemptPrayers
+  );
 
   return (
     <div
@@ -205,17 +271,17 @@ export const QuietModeModal: React.FC<QuietModeModalProps> = ({
                   : 'bg-[#15241E] border-[#D4AF37]/45 text-[#F3CA63]'
               }`}
             >
-              <Moon className="w-5 h-5" />
+              {evaluation.isQuietNow ? <BellOff className="w-5 h-5" /> : <Moon className="w-5 h-5" />}
             </div>
             <div className="min-w-0">
               <h2
                 id="quiet-mode-modal-title"
                 className="text-lg sm:text-xl font-bold font-amiri text-white leading-tight truncate"
               >
-                وضع السكون وإدارة الإشعارات
+                وضع السكون الشامل
               </h2>
               <p className="text-xs text-slate-300 truncate">
-                إيقاف التنبيهات في المواقيت المحددة والتحكم بالتذكيرات
+                إيقاف تام للصوت والإشعارات مع جدولة أوقات الهدوء والاستثناءات
               </p>
             </div>
           </div>
@@ -223,7 +289,7 @@ export const QuietModeModal: React.FC<QuietModeModalProps> = ({
           <button
             type="button"
             onClick={onClose}
-            aria-label="إغلاق صفحة وضع السكون"
+            aria-label="إغلاق لوحة وضع السكون"
             className="min-w-[44px] min-h-[44px] rounded-xl bg-[#111C18] border border-[#D4AF37]/35 text-slate-300 hover:text-[#F3CA63] hover:border-[#D4AF37] flex items-center justify-center transition-colors shrink-0"
           >
             <X className="w-5 h-5" />
@@ -257,7 +323,7 @@ export const QuietModeModal: React.FC<QuietModeModalProps> = ({
               </p>
 
               <div className="flex flex-wrap items-center gap-2 text-[11px] text-slate-300 pt-0.5">
-                <span>السياسة الحالية: {getExceptionPolicyLabelAr(quietState.exceptionPolicy)}</span>
+                <span>الاستثناء الحالي: {currentPolicySummary}</span>
                 {evaluation.remainingPauseText && (
                   <>
                     <span aria-hidden="true" className="text-[#D4AF37]/60">·</span>
@@ -293,7 +359,7 @@ export const QuietModeModal: React.FC<QuietModeModalProps> = ({
                 {quietState.manualActive ? (
                   <>
                     <Bell className="w-4 h-4 shrink-0" />
-                    <span>إعادة تشغيل الإشعارات</span>
+                    <span>إيقاف السكون</span>
                   </>
                 ) : (
                   <>
@@ -311,7 +377,7 @@ export const QuietModeModal: React.FC<QuietModeModalProps> = ({
               <div className="flex items-center gap-2">
                 <Clock className="w-4 h-4 text-[#D4AF37] shrink-0" />
                 <h3 className="text-sm sm:text-base font-bold font-amiri text-white">
-                  إيقاف مؤقت سريع للإشعارات
+                  إيقاف مؤقت سريع للصوت والإشعارات
                 </h3>
               </div>
               {evaluation.remainingPauseText && (
@@ -370,22 +436,32 @@ export const QuietModeModal: React.FC<QuietModeModalProps> = ({
             </div>
           </div>
 
-          {/* 3. Adhan & Fajr Exception Policy */}
-          <div className="space-y-3 pt-4 border-t border-[#D4AF37]/15">
-            <div className="flex items-center gap-2">
-              <ShieldAlert className="w-4 h-4 text-[#D4AF37] shrink-0" />
-              <h3 className="text-sm sm:text-base font-bold font-amiri text-white">
-                استثناء الأذان والفجر أثناء السكون
-              </h3>
+          {/* 3. Exceptions During Quiet Mode */}
+          <div className="space-y-3.5 pt-4 border-t border-[#D4AF37]/15">
+            <div className="space-y-1">
+              <div className="flex items-center gap-2">
+                <ShieldAlert className="w-4 h-4 text-[#D4AF37] shrink-0" />
+                <h3 className="text-sm sm:text-base font-bold font-amiri text-white">
+                  استثناءات وضع السكون (ماذا يعمل رغم السكون؟)
+                </h3>
+              </div>
+              <p className="text-xs text-slate-300">
+                عند تفعيل السكون يتوقف كل الصوت والإشعارات تماماً باستثناء ما تحدده هنا
+              </p>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
               {(
                 [
                   {
+                    id: 'none',
+                    title: 'كتم شامل للكل',
+                    desc: 'إيقاف تام لكل الأصوات والإشعارات بما فيها الأذان',
+                  },
+                  {
                     id: 'fajr_only',
                     title: 'استثناء الفجر فقط',
-                    desc: 'كتم جميع الإشعارات والسماح بأذان الفجر',
+                    desc: 'إيقاف جميع التنبيهات والسماح بأذان الفجر فقط',
                   },
                   {
                     id: 'all_adhan',
@@ -393,9 +469,9 @@ export const QuietModeModal: React.FC<QuietModeModalProps> = ({
                     desc: 'إيقاف التذكيرات وبقاء الأذان للصلوات الخمس',
                   },
                   {
-                    id: 'none',
-                    title: 'كتم شامل للكل',
-                    desc: 'إيقاف كل الأصوات والإشعارات بما فيها الأذان',
+                    id: 'custom',
+                    title: 'استثناء صلوات محددة',
+                    desc: 'تحديد الصلوات التي تسمح بمرور أذانها أثناء السكون',
                   },
                 ] as const
               ).map((opt) => {
@@ -406,13 +482,13 @@ export const QuietModeModal: React.FC<QuietModeModalProps> = ({
                     type="button"
                     onClick={() => handleSelectPolicy(opt.id)}
                     aria-pressed={isSelected}
-                    className={`min-h-[60px] p-3 rounded-2xl border text-right flex flex-col justify-between gap-1 transition-all ${
+                    className={`min-h-[62px] p-3 rounded-2xl border text-right flex flex-col justify-between gap-1 transition-all ${
                       isSelected
                         ? 'bg-[#0E2B22] border-[#34D399] shadow-[0_0_16px_rgba(16,185,129,0.18)]'
                         : 'bg-[#111C18] border-[#D4AF37]/25 hover:border-[#D4AF37]/60'
                     }`}
                   >
-                    <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center justify-between gap-2 w-full">
                       <span
                         className={`text-xs sm:text-sm font-bold ${
                           isSelected ? 'text-[#34D399]' : 'text-white'
@@ -427,6 +503,100 @@ export const QuietModeModal: React.FC<QuietModeModalProps> = ({
                 );
               })}
             </div>
+
+            {quietState.exceptionPolicy === 'custom' && (
+              <div className="p-3.5 rounded-2xl bg-[#0F1E19] border border-[#34D399]/35 space-y-2.5">
+                <div className="text-xs font-bold text-[#F3CA63]">
+                  اختر الصلوات المستثناة أثناء وضع السكون:
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  {EXEMPT_PRAYER_OPTIONS.map((p) => {
+                    const checked = customExemptPrayers.includes(p.key);
+                    return (
+                      <button
+                        key={p.key}
+                        type="button"
+                        onClick={() => handleToggleCustomExemptPrayer(p.key)}
+                        aria-pressed={checked}
+                        className={`min-h-[40px] px-3.5 py-1.5 rounded-xl border text-xs font-bold inline-flex items-center gap-1.5 transition-colors ${
+                          checked
+                            ? 'bg-[#10B981] border-[#34D399] text-slate-950'
+                            : 'bg-[#09120F] border-[#D4AF37]/25 text-slate-300 hover:border-[#D4AF37]'
+                        }`}
+                      >
+                        {checked && <Check className="w-3.5 h-3.5 stroke-[3]" />}
+                        <span>{p.label}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
+            {/* Granular Exception Toggles */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              <button
+                type="button"
+                role="switch"
+                aria-checked={quietState.exemptIqama !== false}
+                onClick={() =>
+                  onUpdateQuietState((prev) => ({
+                    ...prev,
+                    exemptIqama: prev.exemptIqama === false,
+                  }))
+                }
+                className="min-h-[54px] p-3 rounded-2xl bg-[#111C18] border border-[#D4AF37]/25 hover:border-[#D4AF37]/60 flex items-center justify-between gap-2 text-right transition-colors"
+              >
+                <div className="min-w-0">
+                  <div className="text-xs font-bold text-white">تنبيه الإقامة للصلوات المستثناة</div>
+                  <div className="text-[10px] text-slate-400">
+                    {quietState.exemptIqama !== false
+                      ? 'يمر تنبيه الإقامة للفرض المستثنى'
+                      : 'كتم الإقامة دائماً أثناء السكون'}
+                  </div>
+                </div>
+                <span
+                  className={`px-2.5 py-1 rounded-lg text-[11px] font-bold shrink-0 ${
+                    quietState.exemptIqama !== false
+                      ? 'bg-[#10B981]/20 text-[#34D399] border border-[#34D399]/50'
+                      : 'bg-[#09120F] text-slate-400 border border-slate-700'
+                  }`}
+                >
+                  {quietState.exemptIqama !== false ? 'مسموح' : 'مكتوم'}
+                </span>
+              </button>
+
+              <button
+                type="button"
+                role="switch"
+                aria-checked={Boolean(quietState.exemptScheduledAdhkar)}
+                onClick={() =>
+                  onUpdateQuietState((prev) => ({
+                    ...prev,
+                    exemptScheduledAdhkar: !prev.exemptScheduledAdhkar,
+                  }))
+                }
+                className="min-h-[54px] p-3 rounded-2xl bg-[#111C18] border border-[#D4AF37]/25 hover:border-[#D4AF37]/60 flex items-center justify-between gap-2 text-right transition-colors"
+              >
+                <div className="min-w-0">
+                  <div className="text-xs font-bold text-white">أذكار الصباح والمساء المجدولة</div>
+                  <div className="text-[10px] text-slate-400">
+                    {quietState.exemptScheduledAdhkar
+                      ? 'تظهر في موعدها رغم وضع السكون'
+                      : 'تُكتم تماماً أثناء وضع السكون'}
+                  </div>
+                </div>
+                <span
+                  className={`px-2.5 py-1 rounded-lg text-[11px] font-bold shrink-0 ${
+                    quietState.exemptScheduledAdhkar
+                      ? 'bg-[#10B981]/20 text-[#34D399] border border-[#34D399]/50'
+                      : 'bg-[#09120F] text-slate-400 border border-slate-700'
+                  }`}
+                >
+                  {quietState.exemptScheduledAdhkar ? 'مستثناة' : 'مكتومة'}
+                </span>
+              </button>
+            </div>
           </div>
 
           {/* 4. Scheduled Quiet Periods (Daily & Custom Multiple Windows) */}
@@ -434,10 +604,10 @@ export const QuietModeModal: React.FC<QuietModeModalProps> = ({
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
                 <h3 className="text-sm sm:text-base font-bold font-amiri text-white">
-                  أوقات السكون اليومية المجدولة
+                  أوقات السكون اليومية المجدولة (النوم والعمل)
                 </h3>
                 <p className="text-xs text-slate-300">
-                  تُوقف الإشعارات تلقائياً يومياً خلال الفترات المفعّلة (مثل النوم أو العمل)
+                  تُوقف الصوت والإشعارات تلقائياً يومياً خلال الفترات المفعّلة مع تطبيق استثناءاتك
                 </p>
               </div>
               <button
@@ -600,12 +770,163 @@ export const QuietModeModal: React.FC<QuietModeModalProps> = ({
             </div>
           </div>
 
-          {/* 5. Independent Controls for Salawat & Periodic Reminders */}
+          {/* 5. Night/Periodic Quiet Hours for Verses, Hadith, Salawat & Asma Allah */}
+          <div className="space-y-3.5 pt-4 border-t border-[#D4AF37]/15">
+            <div className="flex items-center gap-2">
+              <MoonStar className="w-4 h-4 text-[#D4AF37] shrink-0" />
+              <h3 className="text-sm sm:text-base font-bold font-amiri text-white">
+                ساعات الهدوء للآيات والأحاديث والصلاة على النبي ﷺ وأسماء الله الحسنى
+              </h3>
+            </div>
+
+            {/* Night Quiet Hours Card */}
+            <div className="p-4 rounded-2xl bg-[#111C18] border border-[#D4AF37]/35 space-y-3">
+              <div className="flex items-center justify-between gap-3">
+                <div className="min-w-0">
+                  <div className="text-sm font-bold text-white">
+                    ساعات الهدوء الليلية للتذكيرات الدورية
+                  </div>
+                  <div className="text-[11px] text-slate-300">
+                    {periodicQuietEnabled
+                      ? `يتوقف تذكير الآيات والصلاة على النبي ﷺ من ${formatQuietTime12Ar(periodicQuietStart)} إلى ${formatQuietTime12Ar(periodicQuietEnd)}`
+                      : 'ساعات الهدوء الليلية للتذكيرات الدورية متوقفة'}
+                  </div>
+                </div>
+
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={periodicQuietEnabled}
+                  onClick={() =>
+                    onUpdateSettings?.({ periodicQuietHoursEnabled: !periodicQuietEnabled })
+                  }
+                  className={`min-h-[40px] px-4 rounded-xl border text-xs font-black transition-colors whitespace-nowrap shrink-0 ${
+                    periodicQuietEnabled
+                      ? 'bg-[#10B981] border-[#34D399] text-slate-950'
+                      : 'bg-[#09120F] border-slate-700 text-slate-300'
+                  }`}
+                >
+                  {periodicQuietEnabled ? 'مفعّلة' : 'معطّلة'}
+                </button>
+              </div>
+
+              {periodicQuietEnabled && (
+                <div className="space-y-2.5 pt-1">
+                  <div className="grid grid-cols-2 gap-2.5">
+                    <label className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-[#09120F] border border-[#D4AF37]/20 text-xs">
+                      <span className="text-slate-300 shrink-0">بداية الهدوء</span>
+                      <input
+                        type="time"
+                        value={periodicQuietStart}
+                        onChange={(e) =>
+                          onUpdateSettings?.({ periodicQuietStart: e.target.value })
+                        }
+                        className="bg-transparent text-white font-mono font-bold tabular-nums focus:outline-none text-left"
+                      />
+                    </label>
+                    <label className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-[#09120F] border border-[#D4AF37]/20 text-xs">
+                      <span className="text-slate-300 shrink-0">نهاية الهدوء</span>
+                      <input
+                        type="time"
+                        value={periodicQuietEnd}
+                        onChange={(e) =>
+                          onUpdateSettings?.({ periodicQuietEnd: e.target.value })
+                        }
+                        className="bg-transparent text-white font-mono font-bold tabular-nums focus:outline-none text-left"
+                      />
+                    </label>
+                  </div>
+
+                  {/* Asma Allah Respect Quiet Hours */}
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={asmaRespectQuietHours}
+                    onClick={() =>
+                      onUpdateSettings?.({
+                        asmaAllahRespectQuietHours: !asmaRespectQuietHours,
+                      })
+                    }
+                    className="w-full min-h-[44px] px-3.5 py-2 rounded-xl bg-[#09120F] border border-[#D4AF37]/25 hover:border-[#D4AF37]/60 flex items-center justify-between gap-2 text-right transition-colors"
+                  >
+                    <span className="text-xs font-bold text-slate-200">
+                      احترام ساعات الهدوء الليلية لتنبيه «أسماء الله الحسنى»
+                    </span>
+                    <span
+                      className={`px-2.5 py-0.5 rounded-lg text-[11px] font-bold shrink-0 ${
+                        asmaRespectQuietHours
+                          ? 'bg-[#10B981]/20 text-[#34D399] border border-[#34D399]/50'
+                          : 'bg-[#111C18] text-slate-400 border border-slate-700'
+                      }`}
+                    >
+                      {asmaRespectQuietHours ? 'مفعّل' : 'متجاهل'}
+                    </span>
+                  </button>
+                </div>
+              )}
+            </div>
+
+            {/* Salawat Schedule Active Window */}
+            <div className="p-4 rounded-2xl bg-[#111C18] border border-[#D4AF37]/35 space-y-3">
+              <div className="flex items-center justify-between gap-3">
+                <div className="min-w-0">
+                  <div className="text-sm font-bold text-white">
+                    حصر تذكير الصلاة على النبي ﷺ في ساعات محددة
+                  </div>
+                  <div className="text-[11px] text-slate-300">
+                    {salawatScheduleEnabled
+                      ? `يعمل فقط من ${formatQuietTime12Ar(salawatStartTime)} إلى ${formatQuietTime12Ar(salawatEndTime)} ويسكت خارجها`
+                      : 'يعمل طوال اليوم (عدا ساعات الهدوء ووضع السكون)'}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={salawatScheduleEnabled}
+                  onClick={() =>
+                    onUpdateSettings?.({ salawatScheduleEnabled: !salawatScheduleEnabled })
+                  }
+                  className={`min-h-[40px] px-4 rounded-xl border text-xs font-black transition-colors whitespace-nowrap shrink-0 ${
+                    salawatScheduleEnabled
+                      ? 'bg-[#10B981] border-[#34D399] text-slate-950'
+                      : 'bg-[#09120F] border-slate-700 text-slate-300'
+                  }`}
+                >
+                  {salawatScheduleEnabled ? 'مفعّل' : 'معطّل'}
+                </button>
+              </div>
+
+              {salawatScheduleEnabled && (
+                <div className="grid grid-cols-2 gap-2.5 pt-1">
+                  <label className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-[#09120F] border border-[#D4AF37]/20 text-xs">
+                    <span className="text-slate-300 shrink-0">من</span>
+                    <input
+                      type="time"
+                      value={salawatStartTime}
+                      onChange={(e) => onUpdateSettings?.({ salawatStartTime: e.target.value })}
+                      className="bg-transparent text-white font-mono font-bold tabular-nums focus:outline-none text-left"
+                    />
+                  </label>
+                  <label className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-[#09120F] border border-[#D4AF37]/20 text-xs">
+                    <span className="text-slate-300 shrink-0">إلى</span>
+                    <input
+                      type="time"
+                      value={salawatEndTime}
+                      onChange={(e) => onUpdateSettings?.({ salawatEndTime: e.target.value })}
+                      className="bg-transparent text-white font-mono font-bold tabular-nums focus:outline-none text-left"
+                    />
+                  </label>
+                </div>
+              )}
+            </div>
+          </div>
+
+          {/* 6. Independent Controls for Salawat, Periodic Verses & Asma Allah */}
           <div className="space-y-3.5 pt-4 border-t border-[#D4AF37]/15">
             <div className="flex items-center gap-2">
               <Sparkles className="w-4 h-4 text-[#D4AF37] shrink-0" />
               <h3 className="text-sm sm:text-base font-bold font-amiri text-white">
-                التحكم المستقل في التذكير بالصلاة على النبي ﷺ والآيات الدورية
+                التحكم بتشغيل وإسكات التذكيرات الدورية وأسماء الله الحسنى
               </h3>
             </div>
 
@@ -752,6 +1073,45 @@ export const QuietModeModal: React.FC<QuietModeModalProps> = ({
                   </button>
                 </div>
               )}
+            </div>
+
+            {/* Asma Allah Al-Husna Reminder Row */}
+            <div className="p-4 rounded-2xl bg-[#111C18] border border-[#D4AF37]/35">
+              <div className="flex items-center justify-between gap-3">
+                <div className="flex items-center gap-3 min-w-0">
+                  <div className="w-10 h-10 rounded-xl bg-[#08241C] border border-[#D4AF37]/45 flex items-center justify-center text-[#F3CA63] shrink-0">
+                    <Sparkles className="w-4.5 h-4.5" />
+                  </div>
+                  <div className="min-w-0">
+                    <div className="text-sm font-bold text-white truncate">
+                      تذكير أسماء الله الحسنى
+                    </div>
+                    <div className="text-[11px] text-slate-300">
+                      {!asmaEnabled
+                        ? 'متوقف يدوياً بالكامل'
+                        : evaluation.isQuietNow
+                        ? 'مفعّل — ومكتوم حالياً أثناء وضع السكون'
+                        : asmaRespectQuietHours && periodicQuietEnabled
+                        ? 'يحترم ساعات الهدوء الليلية ووضع السكون'
+                        : 'يعمل حسب التوقيت المحدد'}
+                    </div>
+                  </div>
+                </div>
+
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={asmaEnabled}
+                  onClick={() => onUpdateSettings?.({ asmaAllahEnabled: !asmaEnabled })}
+                  className={`min-h-[42px] px-4 rounded-xl border text-xs font-black transition-colors whitespace-nowrap shrink-0 ${
+                    asmaEnabled
+                      ? 'bg-[#10B981] border-[#34D399] text-slate-950'
+                      : 'bg-[#09120F] border-rose-400/50 text-rose-200'
+                  }`}
+                >
+                  {asmaEnabled ? 'مفعّل' : 'متوقف'}
+                </button>
+              </div>
             </div>
           </div>
         </div>

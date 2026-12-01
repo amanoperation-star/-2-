@@ -2,6 +2,7 @@ import { PrayerName, PrayerTimeData, UserSettings } from '../types';
 import {
   loadQuietModeState,
   shouldSuppressGeneralNotification,
+  shouldSuppressIqamaOrAlert,
   shouldSuppressPrayerAudioOrAlert,
 } from './quietModeData';
 
@@ -221,7 +222,7 @@ export function evaluateDuePrayerEvents(params: {
       // 3. Exact Iqama Arrival
       const iqamaOffsetMins = Math.max(1, iqamaMap[p.key] || 20);
       const iqamaEpoch = adhanEpoch + iqamaOffsetMins * 60_000;
-      if (!suppressedByQuiet) {
+      if (!shouldSuppressIqamaOrAlert(quietState, p.key, now)) {
         const iqamaKey = `${dateKey}|iqama|${p.key}|${timeStr}|${iqamaOffsetMins}`;
         if (
           !hasSchedulerFired(iqamaKey) &&
@@ -260,6 +261,69 @@ export function evaluateDuePrayerEvents(params: {
   }
 
   return results;
+}
+
+export const SALAWAT_PRE_ADHAN_GUARD_MS = 5 * 60_000;
+export const SALAWAT_POST_ADHAN_FALLBACK_MS = 6 * 60_000;
+
+export interface AdhanSalawatConflictStatus {
+  blocked: boolean;
+  reason: 'pre_adhan_window' | 'adhan_window_fallback' | 'none';
+  prayerKey?: Exclude<PrayerName, 'sunrise'>;
+  targetAdhanEpochMs?: number;
+  resumeAfterEpochMs?: number;
+}
+
+export function evaluateAdhanSalawatConflict(params: {
+  nowMs: number;
+  prayerTimes: PrayerTimeData;
+  settings: UserSettings;
+  completedAdhanTargetMs?: number | null;
+}): AdhanSalawatConflictStatus {
+  const { nowMs, prayerTimes, settings, completedAdhanTargetMs } = params;
+  const nowDate = new Date(nowMs);
+  const quietState = loadQuietModeState();
+  const dayOffsets = [-1, 0, 1];
+
+  for (const dayOffset of dayOffsets) {
+    for (const p of FIVE_PRAYERS) {
+      if (settings.prayerAdhanEnabled?.[p.key] === false) continue;
+      const adhanEpoch = parsePrayerTimeEpoch(nowDate, prayerTimes[p.key], dayOffset);
+      if (adhanEpoch === null) continue;
+      if (shouldSuppressPrayerAudioOrAlert(quietState, p.key, new Date(adhanEpoch))) {
+        continue;
+      }
+
+      if (nowMs >= adhanEpoch - SALAWAT_PRE_ADHAN_GUARD_MS && nowMs < adhanEpoch) {
+        return {
+          blocked: true,
+          reason: 'pre_adhan_window',
+          prayerKey: p.key,
+          targetAdhanEpochMs: adhanEpoch,
+          resumeAfterEpochMs: adhanEpoch + SALAWAT_POST_ADHAN_FALLBACK_MS,
+        };
+      }
+
+      if (nowMs >= adhanEpoch && nowMs < adhanEpoch + SALAWAT_POST_ADHAN_FALLBACK_MS) {
+        if (
+          typeof completedAdhanTargetMs === 'number' &&
+          completedAdhanTargetMs > 0 &&
+          Math.abs(completedAdhanTargetMs - adhanEpoch) < 90_000
+        ) {
+          continue;
+        }
+        return {
+          blocked: true,
+          reason: 'adhan_window_fallback',
+          prayerKey: p.key,
+          targetAdhanEpochMs: adhanEpoch,
+          resumeAfterEpochMs: adhanEpoch + SALAWAT_POST_ADHAN_FALLBACK_MS,
+        };
+      }
+    }
+  }
+
+  return { blocked: false, reason: 'none' };
 }
 
 /**

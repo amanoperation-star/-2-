@@ -132,6 +132,9 @@ export interface WidgetBridgePayload {
     manualActive: boolean;
     pauseUntilMs: number | null;
     exceptionPolicy: QuietModeState['exceptionPolicy'];
+    customExemptPrayers?: QuietModeState['customExemptPrayers'];
+    exemptIqama?: boolean;
+    exemptScheduledAdhkar?: boolean;
     schedules: QuietModeState['schedules'];
     updatedAtMs?: number;
   };
@@ -789,6 +792,9 @@ export function buildWidgetBridgePayload(params: {
       manualActive: quietState.manualActive,
       pauseUntilMs: quietState.pauseUntilMs,
       exceptionPolicy: quietState.exceptionPolicy,
+      customExemptPrayers: quietState.customExemptPrayers || ['fajr'],
+      exemptIqama: quietState.exemptIqama !== false,
+      exemptScheduledAdhkar: Boolean(quietState.exemptScheduledAdhkar),
       schedules: quietState.schedules,
       updatedAtMs: quietState.updatedAtMs ?? 0,
     },

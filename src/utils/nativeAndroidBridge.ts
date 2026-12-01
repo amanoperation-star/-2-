@@ -38,6 +38,7 @@ interface WidgetBridgePluginInterface {
     shown: boolean;
     granted: boolean;
   }>;
+  cancelSalawatNotificationNow(): Promise<{ cancelled: boolean }>;
   showPreAdhanNotificationNow(options: {
     prayerNameAr?: string;
     reminderMinutes?: number;
@@ -599,5 +600,14 @@ export async function controlNativeAdhan(
     return await WidgetBridge.controlNativeAdhan({ action, stage, muted });
   } catch {
     return { ok: false };
+  }
+}
+
+export async function cancelNativeSalawatNotification(): Promise<void> {
+  if (!isNativeAndroidApp()) return;
+  try {
+    await WidgetBridge.cancelSalawatNotificationNow();
+  } catch {
+    // ignore native cancel errors
   }
 }

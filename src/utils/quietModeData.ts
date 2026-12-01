@@ -1,7 +1,8 @@
 import { PrayerName } from '../types';
 import { toArabicDigits } from './khatmaData';
 
-export type QuietExceptionPolicy = 'fajr_only' | 'all_adhan' | 'none';
+export type QuietExceptionPolicy = 'fajr_only' | 'all_adhan' | 'custom' | 'none';
+export type ExemptPrayerKey = Exclude<PrayerName, 'sunrise'>;
 
 export interface QuietSchedulePeriod {
   id: string;
@@ -16,6 +17,9 @@ export interface QuietModeState {
   pauseUntilMs: number | null;
   pauseLabelAr: string | null;
   exceptionPolicy: QuietExceptionPolicy;
+  customExemptPrayers?: ExemptPrayerKey[];
+  exemptIqama?: boolean;
+  exemptScheduledAdhkar?: boolean;
   schedules: QuietSchedulePeriod[];
   updatedAtMs?: number;
 }
@@ -34,6 +38,8 @@ export interface QuietModeEvaluation {
 
 export const QUIET_MODE_STORAGE_KEY = 'mihrab_quiet_mode_v1';
 export const QUIET_MODE_UPDATED_EVENT = 'mihrab_quiet_mode_changed';
+
+const VALID_EXEMPT_PRAYERS: ExemptPrayerKey[] = ['fajr', 'dhuhr', 'asr', 'maghrib', 'isha'];
 
 export const DEFAULT_QUIET_SCHEDULES: QuietSchedulePeriod[] = [
   {
@@ -57,6 +63,9 @@ export const DEFAULT_QUIET_MODE_STATE: QuietModeState = {
   pauseUntilMs: null,
   pauseLabelAr: null,
   exceptionPolicy: 'fajr_only',
+  customExemptPrayers: ['fajr'],
+  exemptIqama: true,
+  exemptScheduledAdhkar: false,
   schedules: DEFAULT_QUIET_SCHEDULES,
 };
 
@@ -73,10 +82,21 @@ export function normalizeQuietModeState(raw: Partial<QuietModeState> | null | un
 
   const exceptionPolicy: QuietExceptionPolicy =
     raw?.exceptionPolicy === 'all_adhan' ||
+    raw?.exceptionPolicy === 'custom' ||
     raw?.exceptionPolicy === 'none' ||
     raw?.exceptionPolicy === 'fajr_only'
       ? raw.exceptionPolicy
       : DEFAULT_QUIET_MODE_STATE.exceptionPolicy;
+
+  const customExemptPrayers: ExemptPrayerKey[] = Array.isArray(raw?.customExemptPrayers)
+    ? Array.from(
+        new Set(
+          raw.customExemptPrayers.filter((k): k is ExemptPrayerKey =>
+            VALID_EXEMPT_PRAYERS.includes(k as ExemptPrayerKey)
+          )
+        )
+      )
+    : ['fajr'];
 
   const schedules: QuietSchedulePeriod[] =
     Array.isArray(raw?.schedules) && raw.schedules.length > 0
@@ -96,6 +116,9 @@ export function normalizeQuietModeState(raw: Partial<QuietModeState> | null | un
     pauseUntilMs,
     pauseLabelAr: pauseUntilMs && typeof raw?.pauseLabelAr === 'string' ? raw.pauseLabelAr : null,
     exceptionPolicy,
+    customExemptPrayers,
+    exemptIqama: raw?.exemptIqama !== false,
+    exemptScheduledAdhkar: Boolean(raw?.exemptScheduledAdhkar),
     schedules,
     updatedAtMs:
       typeof raw?.updatedAtMs === 'number' && Number.isFinite(raw.updatedAtMs)
@@ -206,6 +229,11 @@ export function evaluateQuietMode(
   const remainingPauseMs =
     state.pauseUntilMs !== null && state.pauseUntilMs > nowMs ? state.pauseUntilMs - nowMs : 0;
 
+  const exceptionSummary = getExceptionPolicyLabelAr(
+    state.exceptionPolicy,
+    state.customExemptPrayers
+  );
+
   if (state.manualActive) {
     return {
       isQuietNow: true,
@@ -214,8 +242,8 @@ export function evaluateQuietMode(
       remainingPauseMs,
       remainingPauseText: remainingPauseMs > 0 ? formatRemainingDuration(remainingPauseMs) : '',
       enabledSchedulesCount: enabledSchedules.length,
-      statusHeadlineAr: 'وضع السكون نشط الآن (يدوي)',
-      statusDetailAr: 'تم إيقاف الإشعارات والتذكيرات حتى تقوم بإعادة تشغيلها.',
+      statusHeadlineAr: 'وضع السكون التام نشط الآن (يدوي)',
+      statusDetailAr: `تم إيقاف كافة الأصوات والإشعارات حالياً (${exceptionSummary}).`,
       tileSubLabelAr: 'نشط الآن',
     };
   }
@@ -230,9 +258,9 @@ export function evaluateQuietMode(
       remainingPauseText: countdown,
       enabledSchedulesCount: enabledSchedules.length,
       statusHeadlineAr: state.pauseLabelAr
-        ? `إيقاف مؤقت (${state.pauseLabelAr})`
+        ? `سكون مؤقت (${state.pauseLabelAr})`
         : 'وضع السكون المؤقت نشط الآن',
-      statusDetailAr: `تعود التنبيهات تلقائياً بعد ${countdown}`,
+      statusDetailAr: `تم إيقاف الصوت والإشعارات وتعود تلقائياً بعد ${countdown} (${exceptionSummary}).`,
       tileSubLabelAr: 'مؤقت نشط',
     };
   }
@@ -248,7 +276,7 @@ export function evaluateQuietMode(
       statusHeadlineAr: `وضع السكون المجدول نشط (${activeSchedule.label})`,
       statusDetailAr: `من ${formatTime12ArShort(activeSchedule.startTime)} إلى ${formatTime12ArShort(
         activeSchedule.endTime
-      )}`,
+      )} · ${exceptionSummary}`,
       tileSubLabelAr: 'نشط الآن',
     };
   }
@@ -277,14 +305,14 @@ export function evaluateQuietMode(
     remainingPauseText: '',
     enabledSchedulesCount: 0,
     statusHeadlineAr: 'الإشعارات والتذكيرات مفعّلة',
-    statusDetailAr: 'اختر فترة مجدولة أو إيقافاً مؤقتاً للهدوء والتركيز في أي وقت.',
+    statusDetailAr: 'تحكّم في السكون التام، الفترات المجدولة، ساعات الهدوء، والاستثناءات من مكان واحد.',
     tileSubLabelAr: 'متاح',
   };
 }
 
 /**
- * Suppresses non-Fard reminders (Salawat, Periodic Verses/Hadith, Adhkar, Duha/Sunrise,
- * Post-Prayer check-in, Last Third Qiyam/Witr/Suhoor, Qada/Hifz) when Quiet Mode is active.
+ * Suppresses non-Fard reminders (Salawat, Periodic Verses/Hadith, Duha/Sunrise,
+ * Post-Prayer check-in, Last Third Qiyam/Witr/Suhoor, Qada/Hifz, Asma Allah) when Quiet Mode is active.
  */
 export function shouldSuppressGeneralNotification(
   state: QuietModeState,
@@ -294,8 +322,20 @@ export function shouldSuppressGeneralNotification(
 }
 
 /**
- * Evaluates whether a Prayer's Pre-Adhan, Adhan, or Iqama audio/alert should be suppressed
- * under Quiet Mode while honoring the user's Adhan / Fajr exception policy.
+ * Suppresses Morning/Evening Scheduled Adhkar popup + sound + notification during Quiet Mode
+ * unless the user explicitly enabled `exemptScheduledAdhkar`.
+ */
+export function shouldSuppressScheduledAdhkar(
+  state: QuietModeState,
+  now: Date = new Date()
+): boolean {
+  if (!evaluateQuietMode(state, now).isQuietNow) return false;
+  return state.exemptScheduledAdhkar !== true;
+}
+
+/**
+ * Evaluates whether a Prayer's Pre-Adhan or Adhan audio/alert should be suppressed
+ * under Quiet Mode while honoring the user's Adhan / Fajr / Custom prayer exception policy.
  */
 export function shouldSuppressPrayerAudioOrAlert(
   state: QuietModeState,
@@ -305,22 +345,62 @@ export function shouldSuppressPrayerAudioOrAlert(
   const { isQuietNow } = evaluateQuietMode(state, now);
   if (!isQuietNow) return false;
 
+  if (prayerKey === 'sunrise') return true;
+
   if (state.exceptionPolicy === 'all_adhan') {
-    return prayerKey === 'sunrise';
+    return false;
   }
   if (state.exceptionPolicy === 'fajr_only') {
     return prayerKey !== 'fajr';
   }
+  if (state.exceptionPolicy === 'custom') {
+    const allowed = Array.isArray(state.customExemptPrayers) ? state.customExemptPrayers : [];
+    return !allowed.includes(prayerKey as ExemptPrayerKey);
+  }
   return true;
 }
 
-export function getExceptionPolicyLabelAr(policy: QuietExceptionPolicy): string {
+/**
+ * Evaluates whether Iqama audio/alert should be suppressed during Quiet Mode.
+ * If the prayer's Adhan is suppressed, Iqama is always suppressed. If the Adhan is exempt,
+ * Iqama is allowed unless `exemptIqama` is explicitly disabled.
+ */
+export function shouldSuppressIqamaOrAlert(
+  state: QuietModeState,
+  prayerKey: PrayerName,
+  now: Date = new Date()
+): boolean {
+  if (!evaluateQuietMode(state, now).isQuietNow) return false;
+  if (shouldSuppressPrayerAudioOrAlert(state, prayerKey, now)) {
+    return true;
+  }
+  return state.exemptIqama === false;
+}
+
+const EXEMPT_PRAYER_NAMES_AR: Record<ExemptPrayerKey, string> = {
+  fajr: 'الفجر',
+  dhuhr: 'الظهر',
+  asr: 'العصر',
+  maghrib: 'المغرب',
+  isha: 'العشاء',
+};
+
+export function getExceptionPolicyLabelAr(
+  policy: QuietExceptionPolicy,
+  customPrayers?: ExemptPrayerKey[]
+): string {
   switch (policy) {
     case 'fajr_only':
       return 'استثناء أذان الفجر فقط';
     case 'all_adhan':
       return 'استثناء الأذانات الخمسة';
+    case 'custom': {
+      const list = Array.isArray(customPrayers) ? customPrayers : [];
+      if (list.length === 0) return 'كتم شامل (بلا استثناءات)';
+      if (list.length === 5) return 'استثناء الأذانات الخمسة';
+      return `استثناء: ${list.map((p) => EXEMPT_PRAYER_NAMES_AR[p]).join('، ')}`;
+    }
     case 'none':
-      return 'كتم شامل لجميع الأصوات';
+      return 'كتم شامل (صوت وإشعارات)';
   }
 }

@@ -16,11 +16,15 @@ import org.json.JSONObject;
 public final class BackgroundReminderScheduler {
     public static final String STATE_PREFS = "mihrab_bg_alarm_state";
     public static final String KEY_LAST_ADHAN_TARGET_MS = "last_adhan_target_epoch_ms";
+    public static final long SALAWAT_PRE_ADHAN_GUARD_MS = 5 * 60_000L;
+    public static final long SALAWAT_POST_ADHAN_FALLBACK_MS = 6 * 60_000L;
     private static final String KEY_SALAWAT_NEXT_MS = "salawat_next_epoch_ms";
     private static final String KEY_SALAWAT_INTERVAL_MIN = "salawat_interval_mins";
     private static final String KEY_SALAWAT_CONFIG_SIG = "salawat_config_sig";
     private static final String KEY_SALAWAT_ANCHOR_MS = "salawat_anchor_epoch_ms";
     private static final String KEY_SALAWAT_LAST_FIRED_MS = "salawat_last_fired_epoch_ms";
+    private static final String KEY_SALAWAT_DEFERRED_PENDING = "salawat_deferred_pending";
+    private static final String KEY_LAST_COMPLETED_ADHAN_TARGET_MS = "last_completed_adhan_target_epoch_ms";
     private static final String KEY_PERIODIC_NEXT_MS = "periodic_next_epoch_ms";
     private static final String KEY_PERIODIC_INTERVAL_MIN = "periodic_interval_mins";
     private static final String KEY_PERIODIC_CONFIG_SIG = "periodic_config_sig";
@@ -156,6 +160,7 @@ public final class BackgroundReminderScheduler {
         long effectiveFired = Math.max(existing, firedAtMs);
         state.edit()
             .putLong(KEY_SALAWAT_LAST_FIRED_MS, effectiveFired)
+            .putBoolean(KEY_SALAWAT_DEFERRED_PENDING, false)
             .remove(KEY_SALAWAT_NEXT_MS)
             .commit();
 
@@ -169,6 +174,185 @@ public final class BackgroundReminderScheduler {
             scheduleSalawatFromRoot(context, new JSONObject(rawJson), false);
         } catch (Exception ignored) {
             // ignore
+        }
+    }
+
+    public static void setSalawatDeferredPending(Context context, boolean pending) {
+        if (context == null) return;
+        SharedPreferences state = context.getSharedPreferences(STATE_PREFS, Context.MODE_PRIVATE);
+        state.edit().putBoolean(KEY_SALAWAT_DEFERRED_PENDING, pending).apply();
+    }
+
+    public static boolean isSalawatDeferredPending(Context context) {
+        if (context == null) return false;
+        SharedPreferences state = context.getSharedPreferences(STATE_PREFS, Context.MODE_PRIVATE);
+        return state.getBoolean(KEY_SALAWAT_DEFERRED_PENDING, false);
+    }
+
+    public static void markAdhanSessionCompleted(Context context, long targetEpochMs) {
+        if (context == null) return;
+        SharedPreferences state = context.getSharedPreferences(STATE_PREFS, Context.MODE_PRIVATE);
+        long resolvedTarget = targetEpochMs > 0L
+            ? targetEpochMs
+            : state.getLong(KEY_LAST_ADHAN_TARGET_MS, 0L);
+        if (resolvedTarget > 0L) {
+            state.edit().putLong(KEY_LAST_COMPLETED_ADHAN_TARGET_MS, resolvedTarget).commit();
+        }
+    }
+
+    public static long[] findActiveAdhanConflictWindow(Context context, JSONObject root, long epochMs) {
+        if (context == null || epochMs <= 0L) return null;
+        JSONObject resolvedRoot = root;
+        if (resolvedRoot == null) {
+            SharedPreferences widgetPrefs = context.getSharedPreferences(
+                PrayerWidgetHelper.PREFS_NAME,
+                Context.MODE_PRIVATE
+            );
+            String rawJson = widgetPrefs.getString(PrayerWidgetHelper.KEY_PAYLOAD_JSON, null);
+            if (rawJson != null && !rawJson.isEmpty()) {
+                try {
+                    resolvedRoot = new JSONObject(rawJson);
+                } catch (Exception ignored) {
+                    resolvedRoot = null;
+                }
+            }
+        }
+        if (resolvedRoot == null) return null;
+
+        JSONObject audioSettings = resolvedRoot.optJSONObject("audioSettings");
+        boolean notificationsEnabled = audioSettings == null || audioSettings.optBoolean("notificationsEnabled", true);
+        if (!notificationsEnabled) return null;
+
+        JSONObject prayerAdhanEnabled = audioSettings != null
+            ? audioSettings.optJSONObject("prayerAdhanEnabled")
+            : null;
+
+        String nowDateKey = new SimpleDateFormat("yyyy-MM-dd", Locale.US).format(new Date(epochMs));
+        String tomorrowDateKey = resolvedRoot.optString("tomorrowDateKey", "");
+        JSONArray todaySchedule = resolvedRoot.optJSONArray("todaySchedule");
+        JSONArray tomorrowSchedule = resolvedRoot.optJSONArray("tomorrowSchedule");
+
+        JSONArray activeSchedule = todaySchedule;
+        JSONArray nextSchedule = tomorrowSchedule != null ? tomorrowSchedule : todaySchedule;
+        if (!tomorrowDateKey.isEmpty() && tomorrowDateKey.equals(nowDateKey) && tomorrowSchedule != null) {
+            activeSchedule = tomorrowSchedule;
+            nextSchedule = tomorrowSchedule;
+        } else if (activeSchedule == null) {
+            activeSchedule = resolvedRoot.optJSONArray("dailyPrayers");
+            nextSchedule = activeSchedule;
+        }
+
+        Calendar baseCal = Calendar.getInstance();
+        baseCal.setTimeInMillis(epochMs);
+
+        SharedPreferences state = context.getSharedPreferences(STATE_PREFS, Context.MODE_PRIVATE);
+        long completedTargetMs = state.getLong(KEY_LAST_COMPLETED_ADHAN_TARGET_MS, 0L);
+
+        int[] dayOffsets = new int[] { -1, 0, 1 };
+        for (int dayOffset : dayOffsets) {
+            JSONArray fallbackSched = dayOffset == 1 ? nextSchedule : activeSchedule;
+            JSONArray sched = resolveScheduleForDayOffset(resolvedRoot, baseCal, dayOffset, fallbackSched);
+            if (sched == null) continue;
+            for (int i = 0; i < sched.length(); i++) {
+                JSONObject item = sched.optJSONObject(i);
+                if (item == null) continue;
+                String key = item.optString("key", "");
+                if (key.isEmpty() || "sunrise".equals(key)) continue;
+                if (prayerAdhanEnabled != null && !prayerAdhanEnabled.optBoolean(key, true)) continue;
+                long adhanEpoch = PrayerNotificationHelper.parseTimeTodayEpoch(
+                    baseCal,
+                    item.optString("time24", ""),
+                    dayOffset
+                );
+                if (adhanEpoch <= 0L) continue;
+                if (BackgroundAlarmReceiver.isQuietModeSuppressingPrayer(resolvedRoot, key, adhanEpoch)) {
+                    continue;
+                }
+                if (completedTargetMs > 0L && Math.abs(completedTargetMs - adhanEpoch) < 60_000L) {
+                    continue;
+                }
+                long guardStart = adhanEpoch - SALAWAT_PRE_ADHAN_GUARD_MS;
+                long fallbackEnd = adhanEpoch + SALAWAT_POST_ADHAN_FALLBACK_MS;
+                if (epochMs >= guardStart && epochMs < fallbackEnd) {
+                    return new long[] { adhanEpoch, fallbackEnd };
+                }
+            }
+        }
+        return null;
+    }
+
+    public static boolean isSalawatDueOrDeferred(Context context) {
+        if (context == null) return false;
+        SharedPreferences widgetPrefs = context.getSharedPreferences(
+            PrayerWidgetHelper.PREFS_NAME,
+            Context.MODE_PRIVATE
+        );
+        String rawJson = widgetPrefs.getString(PrayerWidgetHelper.KEY_PAYLOAD_JSON, null);
+        JSONObject root = null;
+        if (rawJson != null && !rawJson.isEmpty()) {
+            try {
+                root = new JSONObject(rawJson);
+            } catch (Exception ignored) {
+                root = null;
+            }
+        }
+
+        boolean enabled = true;
+        boolean meetingMode = false;
+        int intervalMins = 10;
+        if (root != null) {
+            JSONObject bg = root.optJSONObject("backgroundReminders");
+            if (bg != null) {
+                enabled = bg.optBoolean("salawatEnabled", true);
+                intervalMins = Math.max(1, bg.optInt("salawatIntervalMinutes", 10));
+            }
+            JSONObject audio = root.optJSONObject("audioSettings");
+            if (audio != null) {
+                meetingMode = audio.optBoolean("meetingModeEnabled", false);
+            }
+        }
+
+        long nowMs = System.currentTimeMillis();
+        if (
+            !enabled
+                || meetingMode
+                || BackgroundAlarmReceiver.isQuietModeSuppressingGeneral(root, nowMs)
+                || !isNowWithinSalawatAllowedHours(context)
+        ) {
+            return false;
+        }
+
+        if (isSalawatDeferredPending(context)) {
+            return true;
+        }
+        long baselineMs = getSalawatBaselineMs(context, root);
+        return baselineMs > 0L && nowMs >= baselineMs + (intervalMins * 60_000L) - 15_000L;
+    }
+
+    public static void scheduleDeferredSalawatAfterAdhan(Context context, long delayMs) {
+        long safeDelay = Math.max(1_500L, delayMs);
+        scheduleSalawatRetryAt(context, System.currentTimeMillis() + safeDelay);
+    }
+
+    public static void scheduleSalawatRetryAt(Context context, long triggerAtMs) {
+        if (context == null) return;
+        long nowMs = System.currentTimeMillis();
+        long safeTrigger = Math.max(nowMs + 1_500L, triggerAtMs);
+        SharedPreferences state = context.getSharedPreferences(STATE_PREFS, Context.MODE_PRIVATE);
+        state.edit().putLong(KEY_SALAWAT_NEXT_MS, safeTrigger).apply();
+
+        Intent intent = new Intent(context, BackgroundAlarmReceiver.class);
+        intent.setAction(BackgroundAlarmReceiver.ACTION_SALAWAT_ALARM);
+        PendingIntent pi = PendingIntent.getBroadcast(
+            context,
+            REQ_SALAWAT,
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
+        );
+
+        AlarmManager am = (AlarmManager) context.getSystemService(Context.ALARM_SERVICE);
+        if (am != null) {
+            scheduleAllowWhileIdleFallback(am, safeTrigger, pi, canScheduleExactAlarms(context));
         }
     }
 
@@ -819,7 +1003,11 @@ public final class BackgroundReminderScheduler {
 
         SharedPreferences state = context.getSharedPreferences(STATE_PREFS, Context.MODE_PRIVATE);
         if (!enabled || meetingMode) {
-            state.edit().remove(KEY_SALAWAT_NEXT_MS).remove(KEY_SALAWAT_CONFIG_SIG).apply();
+            state.edit()
+                .putBoolean(KEY_SALAWAT_DEFERRED_PENDING, false)
+                .remove(KEY_SALAWAT_NEXT_MS)
+                .remove(KEY_SALAWAT_CONFIG_SIG)
+                .apply();
             cancelAlarm(context, BackgroundAlarmReceiver.ACTION_SALAWAT_ALARM, REQ_SALAWAT);
             return;
         }
@@ -857,6 +1045,7 @@ public final class BackgroundReminderScheduler {
                 + "|"
                 + schedEnd;
 
+        boolean deferredPending = state.getBoolean(KEY_SALAWAT_DEFERRED_PENDING, false);
         long savedNext = state.getLong(KEY_SALAWAT_NEXT_MS, 0L);
         int savedInterval = state.getInt(KEY_SALAWAT_INTERVAL_MIN, -1);
         String savedSig = state.getString(KEY_SALAWAT_CONFIG_SIG, "");
@@ -864,6 +1053,8 @@ public final class BackgroundReminderScheduler {
         long baselineMs = Math.max(effectiveAnchorMs, effectiveLastFiredMs);
         if (forceAdvance) {
             baselineMs = Math.max(baselineMs, now);
+            deferredPending = false;
+            state.edit().putBoolean(KEY_SALAWAT_DEFERRED_PENDING, false).apply();
         }
 
         long nextTrigger;
@@ -871,6 +1062,7 @@ public final class BackgroundReminderScheduler {
         if (
             !forceAdvance
                 && !anchorAdvanced
+                && !deferredPending
                 && sigMatches
                 && savedNext > now + 2000L
                 && savedNext >= baselineMs + intervalMs - 1000L
@@ -902,6 +1094,48 @@ public final class BackgroundReminderScheduler {
                 cancelAlarm(context, BackgroundAlarmReceiver.ACTION_SALAWAT_ALARM, REQ_SALAWAT);
                 return;
             }
+            state.edit()
+                .putLong(KEY_SALAWAT_NEXT_MS, nextTrigger)
+                .putInt(KEY_SALAWAT_INTERVAL_MIN, intervalMins)
+                .putString(KEY_SALAWAT_CONFIG_SIG, configSig)
+                .apply();
+        }
+
+        long[] conflictWindow = findActiveAdhanConflictWindow(context, root, nextTrigger);
+        if (conflictWindow != null) {
+            if (baselineMs > 0L && baselineMs + intervalMs <= now + 5_000L) {
+                state.edit().putBoolean(KEY_SALAWAT_DEFERRED_PENDING, true).apply();
+            }
+            long deferredTrigger = Math.max(now + 90_000L, conflictWindow[1]);
+            if (
+                !isTimestampAllowedForSalawat(
+                    deferredTrigger,
+                    quietEnabled,
+                    quietStart,
+                    quietEnd,
+                    scheduleEnabled,
+                    schedStart,
+                    schedEnd
+                )
+            ) {
+                deferredTrigger = computeNextSalawatTargetEpoch(
+                    deferredTrigger,
+                    deferredTrigger,
+                    1,
+                    quietEnabled,
+                    quietStart,
+                    quietEnd,
+                    scheduleEnabled,
+                    schedStart,
+                    schedEnd
+                );
+            }
+            if (deferredTrigger <= now) {
+                state.edit().remove(KEY_SALAWAT_NEXT_MS).remove(KEY_SALAWAT_CONFIG_SIG).apply();
+                cancelAlarm(context, BackgroundAlarmReceiver.ACTION_SALAWAT_ALARM, REQ_SALAWAT);
+                return;
+            }
+            nextTrigger = deferredTrigger;
             state.edit()
                 .putLong(KEY_SALAWAT_NEXT_MS, nextTrigger)
                 .putInt(KEY_SALAWAT_INTERVAL_MIN, intervalMins)

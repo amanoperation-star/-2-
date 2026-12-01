@@ -3,8 +3,6 @@ import {
   Clock,
   Volume2,
   Square,
-  Bell,
-  BellOff,
   Calendar,
   Sun,
   Moon,
@@ -20,7 +18,6 @@ import {
   Sparkles,
   BookOpen,
   Check,
-  Vibrate,
   X,
   Plane,
   Pause,
@@ -67,7 +64,9 @@ import {
 } from '../utils/sunnahRawatibData';
 import { evaluateFastingCalculator, loadFastingIntent, saveFastingIntent } from '../utils/fastingCalculator';
 import { SunnahRadarCard } from './SunnahRadarCard';
+import { QuietModeHomeCard } from './QuietModeHomeCard';
 import { QuietModeModal } from './QuietModeModal';
+import { controlNativeAdhan, isNativeAndroidApp } from '../utils/nativeAndroidBridge';
 import {
   QUIET_MODE_UPDATED_EVENT,
   QuietModeState,
@@ -199,7 +198,6 @@ export const PrayerTimesCard: React.FC<PrayerTimesCardProps> = ({
   const [currentTime, setCurrentTime] = useState<Date>(new Date());
   const [nextPrayerKey, setNextPrayerKey] = useState<PrayerName>('fajr');
   const [timeRemaining, setTimeRemaining] = useState<string>('00:00:00');
-  const [notificationsMuted, setNotificationsMuted] = useState<boolean>(!settings.notificationsEnabled);
   const [isDetectingGps, setIsDetectingGps] = useState<boolean>(false);
   const [gpsFeedback, setGpsFeedback] = useState<{ ok: boolean; text: string } | null>(null);
 
@@ -283,10 +281,6 @@ export const PrayerTimesCard: React.FC<PrayerTimesCardProps> = ({
     });
   };
 
-  useEffect(() => {
-    setNotificationsMuted(settings.notificationsEnabled === false);
-  }, [settings.notificationsEnabled]);
-
   const [fastingRevision, setFastingRevision] = useState(0);
 
   const fastingInfo = useMemo(() => {
@@ -357,18 +351,6 @@ export const PrayerTimesCard: React.FC<PrayerTimesCardProps> = ({
   // Feature: Next Prayer Mihrab Suggested Surahs Reader Modal
   const [mihrabSelectedSurah, setMihrabSelectedSurah] = useState<SelectedSurahModalData | null>(null);
 
-  // Feature: Smart Office & Meeting Mode (المؤذن الصامت للمكاتب والاجتماعات)
-  const meetingModeEnabled = Boolean(settings.meetingModeEnabled);
-  const [silentMeetingAlert, setSilentMeetingAlert] = useState<{
-    prayerNameAr: string;
-    timeStr: string;
-    reminderScheduledFor: string | null;
-  } | null>(null);
-  const [postMeetingReminderBanner, setPostMeetingReminderBanner] = useState<{
-    prayerNameAr: string;
-  } | null>(null);
-  const meetingReminderTimerRef = useRef<number | null>(null);
-
   // Feature: 12 Daily Sunnah Rawatib Tracker (persisted in localStorage)
   const [sunnahState, setSunnahState] = useState<SunnahRawatibState>(() => loadSunnahRawatibState());
 
@@ -409,14 +391,6 @@ export const PrayerTimesCard: React.FC<PrayerTimesCardProps> = ({
       return updated;
     });
   };
-
-  useEffect(() => {
-    return () => {
-      if (meetingReminderTimerRef.current !== null) {
-        window.clearTimeout(meetingReminderTimerRef.current);
-      }
-    };
-  }, []);
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
@@ -659,68 +633,34 @@ export const PrayerTimesCard: React.FC<PrayerTimesCardProps> = ({
     });
   };
 
-  const handleToggleMeetingMode = () => {
-    const nextEnabled = !meetingModeEnabled;
-    if (nextEnabled) {
-      adhanPlayer.stop();
-      if ('vibrate' in navigator) {
-        navigator.vibrate([300, 150, 300]);
-      }
-      const nextTimeStr = prayerTimes[nextPrayerKey];
-      setSilentMeetingAlert({
-        prayerNameAr: activePrayerNameAr,
-        timeStr: nextTimeStr,
-        reminderScheduledFor: null,
-      });
-    } else {
-      setSilentMeetingAlert(null);
-      setPostMeetingReminderBanner(null);
-      if (meetingReminderTimerRef.current !== null) {
-        window.clearTimeout(meetingReminderTimerRef.current);
-        meetingReminderTimerRef.current = null;
-      }
-    }
-    onUpdateSettings?.({ meetingModeEnabled: nextEnabled });
-  };
-
-  const handleScheduleMeetingReminder20Min = () => {
-    const targetDate = new Date(Date.now() + 20 * 60 * 1000);
-    const targetTimeStr = `${String(targetDate.getHours()).padStart(2, '0')}:${String(
-      targetDate.getMinutes()
-    ).padStart(2, '0')}`;
-    const targetPrayerName = silentMeetingAlert?.prayerNameAr || activePrayerNameAr;
-
-    if (meetingReminderTimerRef.current !== null) {
-      window.clearTimeout(meetingReminderTimerRef.current);
-    }
-
-    if ('vibrate' in navigator) {
-      navigator.vibrate([120, 80, 120]);
-    }
-
-    setSilentMeetingAlert((prev) =>
-      prev
-        ? { ...prev, reminderScheduledFor: targetTimeStr }
-        : {
-            prayerNameAr: targetPrayerName,
-            timeStr: prayerTimes[nextPrayerKey],
-            reminderScheduledFor: targetTimeStr,
-          }
-    );
-
-    meetingReminderTimerRef.current = window.setTimeout(() => {
-      meetingReminderTimerRef.current = null;
-      if ('vibrate' in navigator) {
-        navigator.vibrate([300, 150, 300]);
-      }
+  const handleQuickToggleQuietMode = () => {
+    if (quietEvaluation.isQuietNow) {
       adhanPlayer.playChime();
-      backgroundService.sendPrayerNotification(
-        `تذكير ما بعد الاجتماع · صلاة ${targetPrayerName}`,
-        'انتهت الـ ٢٠ دقيقة — تفضّل لأداء الصلاة الآن بارك الله في وقتك'
-      );
-      setSilentMeetingAlert(null);
-      setPostMeetingReminderBanner({ prayerNameAr: targetPrayerName });
-    }, 20 * 60 * 1000);
+      handleUpdateQuietState((prev) => ({
+        ...prev,
+        manualActive: false,
+        pauseUntilMs: null,
+        pauseLabelAr: null,
+        schedules:
+          quietEvaluation.reasonType === 'schedule' && quietEvaluation.activeSchedule?.id
+            ? prev.schedules.map((item) =>
+                item.id === quietEvaluation.activeSchedule?.id
+                  ? { ...item, enabled: false }
+                  : item
+              )
+            : prev.schedules,
+      }));
+    } else {
+      adhanPlayer.stop();
+      adhanPlayer.stopQiyamRecitation();
+      if (isNativeAndroidApp()) {
+        void controlNativeAdhan('stop');
+      }
+      handleUpdateQuietState((prev) => ({
+        ...prev,
+        manualActive: true,
+      }));
+    }
   };
 
   const isActualFriday = currentTime.getDay() === 5;
@@ -850,11 +790,6 @@ export const PrayerTimesCard: React.FC<PrayerTimesCardProps> = ({
     setActiveQiyamReciter(reciterId);
     setIsQiyamToastOpen(true);
 
-    if (meetingModeEnabled) {
-      setQiyamPlaybackState('paused');
-      return;
-    }
-
     setQiyamPlaybackState('loading');
     const urlSets = buildQiyamVerseAudioUrlSets(verse, reciterId);
     const result = await adhanPlayer.playQiyamRecitation(
@@ -928,7 +863,7 @@ export const PrayerTimesCard: React.FC<PrayerTimesCardProps> = ({
       window.removeEventListener('mihrab_global_last_third_entered', onGlobalLastThirdEntered);
       window.removeEventListener('mihrab_last_third_schedule_updated', onScheduleUpdated);
     };
-  }, [todayDateKey, nextNightFajrStr, meetingModeEnabled, settings.volume]);
+  }, [todayDateKey, nextNightFajrStr, settings.volume]);
 
   useEffect(() => {
     const scheduleSig = `${settings.lastThirdNightMode || 'astronomical'}|${nightThirds.startTimeStr}`;
@@ -1629,7 +1564,7 @@ export const PrayerTimesCard: React.FC<PrayerTimesCardProps> = ({
             </div>
           </div>
 
-          {/* Left Column (RTL End): Sound Activation, Notification Bell & Quick Last Third Card */}
+          {/* Left Column (RTL End): Sound Activation & Quick Last Third Card */}
           <div className="flex flex-col items-stretch sm:items-end gap-2.5 w-full lg:w-auto lg:shrink-0">
             <div className="flex flex-wrap sm:flex-nowrap items-center justify-center sm:justify-end gap-2 w-full lg:w-auto">
               <button
@@ -1659,43 +1594,9 @@ export const PrayerTimesCard: React.FC<PrayerTimesCardProps> = ({
                   </>
                 )}
               </button>
-
-              <button
-                type="button"
-                onClick={handleToggleMeetingMode}
-                aria-pressed={meetingModeEnabled}
-                className={`min-h-[44px] flex items-center justify-center gap-1.5 px-3.5 py-2.5 rounded-2xl font-semibold border transition-all text-xs sm:text-sm whitespace-nowrap shrink-0 ${
-                  meetingModeEnabled
-                    ? 'bg-gradient-to-r from-[#F6D884]/25 to-emerald-900/75 border-[#F6D884] text-[#F6D884] shadow-[0_0_16px_rgba(246,216,132,0.22)]'
-                    : 'bg-[#04120D] hover:bg-[#072219] border-[#CFA632]/45 text-slate-200 hover:text-[#F6D884]'
-                }`}
-                title="تبديل وضع المؤذن الصامت للمكاتب والاجتماعات (اهتزاز هادئ بدون صوت مرتفع)"
-              >
-                <Vibrate className="w-4 h-4 shrink-0" />
-                <span>وضع الاجتماع</span>
-              </button>
-
-              <button
-                onClick={() => {
-                  const nextState = !notificationsMuted;
-                  setNotificationsMuted(nextState);
-                  onUpdateSettings?.({ notificationsEnabled: !nextState });
-                  if (!nextState) {
-                    backgroundService.requestNotificationPermission();
-                  }
-                }}
-                className={`min-w-[44px] min-h-[44px] p-3 rounded-2xl border transition-all shrink-0 flex items-center justify-center ${
-                  notificationsMuted
-                    ? 'bg-rose-950/50 border-rose-700/60 text-rose-300'
-                    : 'bg-[#04120D] border-[#CFA632]/45 text-[#F6D884] hover:bg-[#072219]'
-                }`}
-                title={notificationsMuted ? 'تنبيهات الأذان مكتومة' : 'التنبيهات التلقائية مفعلة'}
-              >
-                {notificationsMuted ? <BellOff className="w-5 h-5" /> : <Bell className="w-5 h-5" />}
-              </button>
             </div>
 
-            {/* Compact Last Third of the Night & Witr Quick-Access Card below Bell button */}
+            {/* Compact Last Third of the Night & Witr Quick-Access Card */}
             <button
               type="button"
               onClick={() => onOpenLastThirdModal?.()}
@@ -1777,95 +1678,19 @@ export const PrayerTimesCard: React.FC<PrayerTimesCardProps> = ({
         )}
       </div>
 
-      {/* Unified Ultra-Compact Islamic Mihrab Box: Forgotten Sunnah + Sujud Sahw + Quiet Mode */}
-      <SunnahRadarCard
-        onOpenSujudSahw={() => setIsSujudSahwModalOpen(true)}
-        quietModeActive={quietEvaluation.isQuietNow}
-        quietModeScheduled={!quietEvaluation.isQuietNow && quietEvaluation.enabledSchedulesCount > 0}
-        quietModeStatusLabel={quietEvaluation.tileSubLabelAr}
-        onOpenQuietMode={() => setIsQuietModeOpen(true)}
+      {/* Dedicated Home Section: وضع السكون (Quiet Mode Hub Card) */}
+      <QuietModeHomeCard
+        quietState={quietModeState}
+        evaluation={quietEvaluation}
+        settings={settings}
+        onToggleInstantQuiet={handleQuickToggleQuietMode}
+        onOpenQuietModal={() => setIsQuietModeOpen(true)}
       />
 
-      {/* Smart Office & Meeting Mode: Silent Alert Card & Post-Meeting Reminder */}
-      {silentMeetingAlert && (
-        <div
-          dir="rtl"
-          className="relative overflow-hidden rounded-3xl border-2 border-[#fbbf24]/70 bg-gradient-to-br from-[#062d24]/95 via-[#041f1a]/95 to-[#03120f]/95 p-5 shadow-[0_14px_40px_rgba(0,0,0,0.5),0_0_28px_rgba(251,191,36,0.18)] backdrop-blur-xl text-right animate-in fade-in duration-200"
-        >
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-            <div className="flex items-start gap-3">
-              <div className="w-11 h-11 rounded-2xl bg-[#031713] border border-[#fbbf24]/60 flex items-center justify-center text-[#fbbf24] shrink-0">
-                <Vibrate className="w-5 h-5" />
-              </div>
-              <div className="space-y-1">
-                <div className="flex flex-wrap items-center gap-2 text-xs font-bold text-[#fbbf24]">
-                  <span>❖ المؤذن الصامت للمكاتب والاجتماعات ❖</span>
-                  <span className="text-[#e5b869]/60" aria-hidden="true">·</span>
-                  <span className="text-emerald-300">نبضة اهتزاز هادئة بدون صوت</span>
-                </div>
-                <h4 className="font-bold text-base sm:text-lg font-amiri text-white">
-                  تنبيه صلاة {silentMeetingAlert.prayerNameAr} ({silentMeetingAlert.timeStr})
-                </h4>
-                <p className="text-xs text-slate-300">
-                  {silentMeetingAlert.reminderScheduledFor
-                    ? `تم ضبط التذكير اللطيف بنجاح — سيصلك تنبيه الساعة ${silentMeetingAlert.reminderScheduledFor} بعد انتهاء الاجتماع`
-                    : 'تم كتم صوت الأذان تلقائياً حفاظاً على هدوء الاجتماع أو المحاضرة'}
-                </p>
-              </div>
-            </div>
-
-            <div className="flex items-center gap-2 shrink-0 flex-wrap">
-              <button
-                type="button"
-                onClick={handleScheduleMeetingReminder20Min}
-                className={`min-h-[44px] px-4 py-2 rounded-xl text-xs sm:text-sm font-black transition-all flex items-center gap-2 whitespace-nowrap ${
-                  silentMeetingAlert.reminderScheduledFor
-                    ? 'bg-emerald-950/90 border border-emerald-500/60 text-emerald-300'
-                    : 'bg-gradient-to-r from-[#fbbf24] to-[#d97706] text-slate-950 shadow-lg hover:brightness-105'
-                }`}
-              >
-                <Clock className="w-4 h-4 shrink-0" />
-                <span>
-                  {silentMeetingAlert.reminderScheduledFor
-                    ? `مجدول للساعة ${silentMeetingAlert.reminderScheduledFor}`
-                    : 'ذكّرني بعد 20 دقيقة'}
-                </span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setSilentMeetingAlert(null)}
-                className="min-w-[44px] min-h-[44px] rounded-xl bg-[#031713] border border-[#e5b869]/35 text-slate-300 hover:text-[#fbbf24] flex items-center justify-center transition-colors"
-                title="إخفاء التنبيه الصامت"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {postMeetingReminderBanner && (
-        <div
-          dir="rtl"
-          className="rounded-2xl border-2 border-emerald-400/70 bg-gradient-to-r from-emerald-950/90 via-[#052921]/95 to-[#031713]/95 px-5 py-4 flex items-center justify-between gap-3 text-right shadow-lg"
-        >
-          <div className="flex items-center gap-2.5">
-            <CheckCircle2 className="w-5 h-5 text-emerald-400 shrink-0" />
-            <span className="text-sm font-bold font-amiri text-white">
-              ❖ حان الآن وقت أداء صلاة {postMeetingReminderBanner.prayerNameAr} بعد انتهاء الـ ٢٠ دقيقة ❖
-            </span>
-          </div>
-          <button
-            type="button"
-            onClick={() => setPostMeetingReminderBanner(null)}
-            className="min-w-[40px] min-h-[40px] rounded-lg bg-[#031713] text-slate-300 hover:text-white flex items-center justify-center"
-            title="إغلاق"
-          >
-            <X className="w-4 h-4" />
-          </button>
-        </div>
-      )}
+      {/* Unified Ultra-Compact Islamic Mihrab Box: Forgotten Sunnah + Sujud Sahw */}
+      <SunnahRadarCard
+        onOpenSujudSahw={() => setIsSujudSahwModalOpen(true)}
+      />
 
       {/* Jumuah Early Attendance & Sunan Alert Card (1 hour before Jumuah Adhan) */}
       <JumuahSunanCard
