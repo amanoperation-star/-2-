@@ -52,6 +52,7 @@ public class MihrabAudioService extends Service {
     private static volatile long adhanSessionId = 0L;
     private static volatile boolean salawatPlaying = false;
     private static volatile boolean prayerAlertPlaying = false;
+    private static volatile boolean lastThirdPlaying = false;
 
     public static boolean isAsmaServiceActive() {
         return asmaModeActive;
@@ -127,6 +128,18 @@ public class MihrabAudioService extends Service {
 
     public static boolean isPrayerAlertAudioActive() {
         return prayerAlertPlaying;
+    }
+
+    public static boolean isLastThirdPlaying() {
+        return lastThirdPlaying;
+    }
+
+    public static boolean isAnyForegroundAudioBusy() {
+        return adhanModeActive
+            || asmaModeActive
+            || salawatPlaying
+            || prayerAlertPlaying
+            || lastThirdPlaying;
     }
 
     private MediaPlayer mediaPlayer;
@@ -440,6 +453,7 @@ public class MihrabAudioService extends Service {
 
         if (ACTION_PLAY_LAST_THIRD_VERSE.equals(action)) {
             currentMode = "last_third";
+            lastThirdPlaying = true;
             String verseText = intent.getStringExtra("verse_text");
             String surah = intent.getStringExtra("verse_surah");
             String reciterNameAr = intent.getStringExtra("reciter_name");
@@ -652,6 +666,7 @@ public class MihrabAudioService extends Service {
     private void resetAuxPlaybackState() {
         salawatPlaying = false;
         prayerAlertPlaying = false;
+        lastThirdPlaying = false;
     }
 
     private void startAdhanReplay() {

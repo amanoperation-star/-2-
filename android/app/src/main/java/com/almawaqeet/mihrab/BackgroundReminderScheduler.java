@@ -422,6 +422,29 @@ public final class BackgroundReminderScheduler {
         }
     }
 
+    public static void scheduleAsmaRetryAt(Context context, long triggerAtMs) {
+        if (context == null) return;
+        long nowMs = System.currentTimeMillis();
+        long safeTrigger = Math.max(nowMs + 1_500L, triggerAtMs);
+        SharedPreferences state = context.getSharedPreferences(STATE_PREFS, Context.MODE_PRIVATE);
+        state.edit().putLong(KEY_ASMA_NEXT_MS, safeTrigger).apply();
+
+        Intent intent = new Intent(context, BackgroundAlarmReceiver.class);
+        intent.setAction(BackgroundAlarmReceiver.ACTION_ASMA_ALLAH_ALARM);
+        intent.putExtra("target_epoch_ms", safeTrigger);
+        PendingIntent pi = PendingIntent.getBroadcast(
+            context,
+            REQ_ASMA_ALLAH,
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
+        );
+
+        AlarmManager am = (AlarmManager) context.getSystemService(Context.ALARM_SERVICE);
+        if (am != null) {
+            scheduleAllowWhileIdleFallback(am, safeTrigger, pi, canScheduleExactAlarms(context));
+        }
+    }
+
     public static void recordAsmaFired(Context context, long firedAtMs) {
         if (context == null || firedAtMs <= 0L) return;
         SharedPreferences state = context.getSharedPreferences(STATE_PREFS, Context.MODE_PRIVATE);
@@ -1367,6 +1390,24 @@ public final class BackgroundReminderScheduler {
                 cancelAlarm(context, BackgroundAlarmReceiver.ACTION_ASMA_ALLAH_ALARM, REQ_ASMA_ALLAH);
                 return;
             }
+            state.edit()
+                .putLong(KEY_ASMA_NEXT_MS, nextTrigger)
+                .putString(KEY_ASMA_CONFIG_SIG, configSig)
+                .apply();
+        }
+
+        long[] conflictWindow = findActiveAdhanConflictWindow(context, root, nextTrigger);
+        if (conflictWindow != null) {
+            long deferredTrigger = Math.max(now + 90_000L, conflictWindow[1]);
+            if (effectiveQuiet && isTimestampWithinQuietHours(deferredTrigger, quietStart, quietEnd)) {
+                deferredTrigger = getNextTimeAfterQuietHours(deferredTrigger, quietStart, quietEnd);
+            }
+            if (deferredTrigger <= now) {
+                state.edit().remove(KEY_ASMA_NEXT_MS).remove(KEY_ASMA_CONFIG_SIG).apply();
+                cancelAlarm(context, BackgroundAlarmReceiver.ACTION_ASMA_ALLAH_ALARM, REQ_ASMA_ALLAH);
+                return;
+            }
+            nextTrigger = deferredTrigger;
             state.edit()
                 .putLong(KEY_ASMA_NEXT_MS, nextTrigger)
                 .putString(KEY_ASMA_CONFIG_SIG, configSig)

@@ -432,3 +432,158 @@ export function isHifzReminderDue(
   }
   return null;
 }
+
+// =========================================================================
+// MADINAH 604-PAGE MUSHAF AL-TILAWAH HELPERS & CACHED PAGE LOADER
+// =========================================================================
+
+export const TOTAL_MADINAH_PAGES = 604;
+export const MUSHAF_PAGE_CACHE_PREFIX = 'al_mawaqeet_mushaf_page_v1_';
+
+// Standard Madinah Mushaf (1439H / King Fahd Complex) start page for Surahs 1..114
+export const SURAH_START_PAGES: readonly number[] = [
+  1, 2, 50, 77, 106, 128, 151, 177, 187, 208,
+  221, 235, 249, 255, 262, 267, 282, 293, 305, 312,
+  322, 332, 342, 350, 359, 367, 377, 385, 396, 404,
+  411, 415, 418, 428, 434, 440, 446, 453, 458, 467,
+  477, 483, 489, 496, 499, 502, 507, 511, 515, 518,
+  520, 523, 526, 528, 531, 534, 537, 542, 545, 549,
+  551, 553, 554, 556, 558, 560, 562, 564, 566, 568,
+  570, 572, 574, 575, 577, 578, 580, 582, 583, 585,
+  586, 587, 587, 589, 590, 591, 591, 592, 593, 594,
+  595, 595, 596, 596, 597, 597, 598, 598, 599, 599,
+  600, 600, 601, 601, 601, 602, 602, 602, 603, 603,
+  603, 604, 604, 604,
+];
+
+// Standard Madinah Mushaf start page for Juz 1..30
+export const JUZ_START_PAGES: readonly number[] = [
+  1, 22, 42, 62, 82, 102, 121, 142, 162, 182,
+  201, 222, 242, 262, 282, 302, 322, 342, 362, 382,
+  402, 422, 442, 462, 482, 502, 522, 542, 562, 582,
+];
+
+export function getSurahStartPage(surahNumber: number): number {
+  const idx = Math.min(113, Math.max(0, Math.floor(surahNumber) - 1));
+  return SURAH_START_PAGES[idx] || 1;
+}
+
+export function getJuzStartPage(juzNumber: number): number {
+  const idx = Math.min(29, Math.max(0, Math.floor(juzNumber) - 1));
+  return JUZ_START_PAGES[idx] || 1;
+}
+
+export interface MushafPageAyah {
+  numberInSurah: number;
+  globalNumber: number;
+  text: string;
+  surahNumber: number;
+  surahNameAr: string;
+  surahRevelationType: 'مكية' | 'مدنية';
+  juz: number;
+  hizbQuarter: number;
+  page: number;
+}
+
+export interface MushafPageData {
+  page: number;
+  juz: number;
+  ayahs: MushafPageAyah[];
+}
+
+const memoryMushafPageCache = new Map<number, MushafPageData>();
+
+function stripLeadingBismillahForSurahStart(text: string, surahNumber: number, ayahNumber: number): string {
+  if (surahNumber === 1 || surahNumber === 9 || ayahNumber !== 1) return text;
+  const prefixes = [
+    'بِسْمِ ٱللَّهِ ٱلرَّحْمَٰنِ ٱلرَّحِيمِ ',
+    'بِسْمِ اللَّهِ الرَّحْمَٰنِ الرَّحِيمِ ',
+    'بِسْمِ ٱللَّهِ ٱلرَّحْمَٰنِ ٱلرَّحِيمِ ',
+  ];
+  for (const prefix of prefixes) {
+    if (text.startsWith(prefix)) {
+      return text.slice(prefix.length).trim();
+    }
+  }
+  return text;
+}
+
+export async function fetchMushafPageWithCache(pageNumber: number): Promise<MushafPageData> {
+  const clampedPage = Math.min(TOTAL_MADINAH_PAGES, Math.max(1, Math.floor(pageNumber)));
+
+  const memCached = memoryMushafPageCache.get(clampedPage);
+  if (memCached && memCached.ayahs.length > 0) {
+    return memCached;
+  }
+
+  const cacheKey = `${MUSHAF_PAGE_CACHE_PREFIX}${clampedPage}`;
+  if (typeof window !== 'undefined') {
+    try {
+      const raw = localStorage.getItem(cacheKey);
+      if (raw) {
+        const parsed = JSON.parse(raw) as MushafPageData;
+        if (parsed && Array.isArray(parsed.ayahs) && parsed.ayahs.length > 0) {
+          memoryMushafPageCache.set(clampedPage, parsed);
+          return parsed;
+        }
+      }
+    } catch {
+      // ignore corrupted cache
+    }
+  }
+
+  const res = await fetch(`https://api.alquran.cloud/v1/page/${clampedPage}/quran-uthmani`);
+  if (!res.ok) {
+    throw new Error('تعذر تحميل صفحة المصحف');
+  }
+  const payload = await res.json();
+  if (!payload || payload.code !== 200 || !payload.data || !Array.isArray(payload.data.ayahs)) {
+    throw new Error('استجابة غير مكتملة لصفحة المصحف');
+  }
+
+  const ayahs: MushafPageAyah[] = payload.data.ayahs.map((item: any, idx: number) => {
+    const surahNum = Number(item?.surah?.number) || 1;
+    const ayahNumInSurah = Number(item?.numberInSurah) || idx + 1;
+    const catalogEntry = QURAN_SURAH_CATALOG.find((s) => s.number === surahNum);
+    const rawText = String(item?.text || '').trim();
+    const cleanedText = stripLeadingBismillahForSurahStart(rawText, surahNum, ayahNumInSurah);
+
+    return {
+      numberInSurah: ayahNumInSurah,
+      globalNumber: Number(item?.number) || idx + 1,
+      text: cleanedText,
+      surahNumber: surahNum,
+      surahNameAr: catalogEntry?.nameAr || String(item?.surah?.name || '').replace(/^سُورَةُ\s+/, ''),
+      surahRevelationType: catalogEntry?.revelationType || (item?.surah?.revelationType === 'Medinan' ? 'مدنية' : 'مكية'),
+      juz: Number(item?.juz) || 1,
+      hizbQuarter: Number(item?.hizbQuarter) || 1,
+      page: Number(item?.page) || clampedPage,
+    };
+  });
+
+  const pageData: MushafPageData = {
+    page: clampedPage,
+    juz: ayahs[0]?.juz || 1,
+    ayahs,
+  };
+
+  memoryMushafPageCache.set(clampedPage, pageData);
+  if (typeof window !== 'undefined') {
+    try {
+      localStorage.setItem(cacheKey, JSON.stringify(pageData));
+    } catch {
+      // ignore storage quota errors
+    }
+  }
+
+  return pageData;
+}
+
+export function prefetchMushafPage(pageNumber: number): void {
+  if (pageNumber < 1 || pageNumber > TOTAL_MADINAH_PAGES) return;
+  if (memoryMushafPageCache.has(pageNumber)) return;
+  void fetchMushafPageWithCache(pageNumber).catch(() => {
+    // silent background prefetch
+  });
+}
+

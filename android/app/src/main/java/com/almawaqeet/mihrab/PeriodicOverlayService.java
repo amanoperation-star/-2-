@@ -45,6 +45,14 @@ public class PeriodicOverlayService extends Service {
     private String currentSource = "";
     private String currentReflection = "";
     private String currentContentType = "both";
+    private static volatile PeriodicOverlayService activeInstance;
+
+    public static void dismissIfActive() {
+        PeriodicOverlayService inst = activeInstance;
+        if (inst != null) {
+            inst.mainHandler.post(inst::removeOverlayAndStop);
+        }
+    }
 
     @Override
     public IBinder onBind(Intent intent) {
@@ -81,8 +89,9 @@ public class PeriodicOverlayService extends Service {
         currentContentType = nonEmptyOr(intent.getStringExtra("content_type"), "both");
         boolean soundEnabled = intent.getBooleanExtra("sound_enabled", false);
 
+        activeInstance = this;
         showOrUpdateOverlay();
-        if (soundEnabled) {
+        if (soundEnabled && !MihrabAudioService.isAnyForegroundAudioBusy()) {
             playGentleChimeAsync();
         }
         return START_NOT_STICKY;
@@ -271,6 +280,9 @@ public class PeriodicOverlayService extends Service {
         new Thread(() -> {
             AudioTrack track = null;
             try {
+                if (MihrabAudioService.isAnyForegroundAudioBusy()) {
+                    return;
+                }
                 final int sampleRate = 22050;
                 final double note1Sec = 0.22;
                 final double note2Sec = 0.34;
@@ -354,6 +366,9 @@ public class PeriodicOverlayService extends Service {
 
     @Override
     public void onDestroy() {
+        if (activeInstance == this) {
+            activeInstance = null;
+        }
         if (countDownTimer != null) {
             countDownTimer.cancel();
             countDownTimer = null;

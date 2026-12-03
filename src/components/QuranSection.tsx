@@ -3,11 +3,9 @@ import {
   Search,
   X,
   ChevronLeft,
-  ChevronRight,
   RotateCcw,
   Copy,
   Share2,
-  Loader2,
   Download,
   Volume2,
 } from 'lucide-react';
@@ -23,20 +21,21 @@ import {
   MULTIPLIED_DHIKR_BUNDLES,
   MUNJIYAT_ITEMS,
   MushafBookmark,
+  MushafReadingTheme,
   SAKINAH_PROPHETIC_DUAS,
   SAKINAH_RUQYAH_VERSES,
   formatBookmarkLabel,
   getTodayKhazainKey,
+  loadMushafReadingTheme,
   loadSavedBookmark,
   saveBookmark,
+  saveMushafReadingTheme,
 } from '../utils/khazainAlNoorData';
-import {
-  HifzAyah,
-  QURAN_SURAH_CATALOG,
-  fetchSurahAyahsWithCache,
-} from '../utils/hifzData';
+import { getSurahStartPage } from '../utils/hifzData';
 import { toArabicDigits } from '../utils/khatmaData';
 import { adhanPlayer } from '../utils/audioAdhan';
+import { MushafTilawahCoverCard } from './MushafTilawahCoverCard';
+import { MushafTilawahReaderModal } from './MushafTilawahReaderModal';
 
 interface ShareCardPayload {
   badgeAr: string;
@@ -64,16 +63,16 @@ export const QuranSection: React.FC = () => {
   const [ayahKeyIndex, setAyahKeyIndex] = useState<number>(() => new Date().getDate() % DAILY_AYAH_KEYS.length);
   const currentAyahKey = DAILY_AYAH_KEYS[ayahKeyIndex];
 
-  // 2. Bookmark & Full Mushaf Modal
+  // 2. Bookmark & Mushaf Al-Tilawah Reader Modal
   const [bookmark, setBookmark] = useState<MushafBookmark>(() => loadSavedBookmark());
   const [isMushafOpen, setIsMushafOpen] = useState<boolean>(false);
-  const [mushafView, setMushafView] = useState<'index' | 'reader'>('index');
-  const [mushafSearch, setMushafSearch] = useState<string>('');
-  const [activeSurahNumber, setActiveSurahNumber] = useState<number>(bookmark.surahNumber);
-  const [surahAyahs, setSurahAyahs] = useState<HifzAyah[]>([]);
-  const [loadingSurah, setLoadingSurah] = useState<boolean>(false);
-  const [surahError, setSurahError] = useState<string | null>(null);
-  const [reloadNonce, setReloadNonce] = useState<number>(0);
+  const [mushafInitialView, setMushafInitialView] = useState<'index' | 'reader'>('reader');
+  const [activeMushafPage, setActiveMushafPage] = useState<number>(
+    () => bookmark.pageNumber || getSurahStartPage(bookmark.surahNumber)
+  );
+  const [mushafReadingTheme, setMushafReadingTheme] = useState<MushafReadingTheme>(
+    () => loadMushafReadingTheme()
+  );
   const [mushafFontSize, setMushafFontSize] = useState<number>(() => {
     if (typeof window === 'undefined') return 24;
     const saved = Number(localStorage.getItem(KHAZAIN_STORAGE_KEYS.fontSize));
@@ -86,58 +85,51 @@ export const QuranSection: React.FC = () => {
     }
   }, [mushafFontSize]);
 
-  useEffect(() => {
-    if (!isMushafOpen || mushafView !== 'reader') return;
-    let active = true;
-    setLoadingSurah(true);
-    setSurahError(null);
-    fetchSurahAyahsWithCache(activeSurahNumber)
-      .then((list) => {
-        if (!active) return;
-        setSurahAyahs(list);
-        setLoadingSurah(false);
-      })
-      .catch((err: unknown) => {
-        if (!active) return;
-        setSurahError(err instanceof Error ? err.message : 'تعذر تحميل السورة');
-        setLoadingSurah(false);
-      });
-    return () => {
-      active = false;
-    };
-  }, [isMushafOpen, mushafView, activeSurahNumber, reloadNonce]);
+  const handleToggleMushafTheme = () => {
+    setMushafReadingTheme((prev) => {
+      const next: MushafReadingTheme = prev === 'cream' ? 'dark' : 'cream';
+      saveMushafReadingTheme(next);
+      return next;
+    });
+  };
 
-  const activeSurahMeta = useMemo(
-    () => QURAN_SURAH_CATALOG.find((s) => s.number === activeSurahNumber) || QURAN_SURAH_CATALOG[0],
-    [activeSurahNumber]
-  );
-
-  const filteredSurahs = useMemo(() => {
-    const q = mushafSearch.trim();
-    if (!q) return QURAN_SURAH_CATALOG;
-    const normalizedDigits = q.replace(/[٠-٩]/g, (d) => String('٠١٢٣٤٥٦٧٨٩'.indexOf(d)));
-    return QURAN_SURAH_CATALOG.filter(
-      (s) => s.nameAr.includes(q) || String(s.number) === normalizedDigits
-    );
-  }, [mushafSearch]);
-
-  const openSurahInMushaf = (surahNumber: number) => {
-    setActiveSurahNumber(surahNumber);
-    setMushafView('reader');
+  const openMushafAtSavedPage = () => {
+    setActiveMushafPage(bookmark.pageNumber || getSurahStartPage(bookmark.surahNumber));
+    setMushafInitialView('reader');
     setIsMushafOpen(true);
   };
 
-  const handleSaveBookmark = (ayahNumber: number = 1) => {
+  const openMushafEditor = () => {
+    setActiveMushafPage(bookmark.pageNumber || getSurahStartPage(bookmark.surahNumber));
+    setMushafInitialView('index');
+    setIsMushafOpen(true);
+  };
+
+  const openSurahInMushaf = (surahNumber: number) => {
+    setActiveMushafPage(getSurahStartPage(surahNumber));
+    setMushafInitialView('reader');
+    setIsMushafOpen(true);
+  };
+
+  const handleSaveBookmark = (
+    surahNumber: number,
+    surahNameAr: string,
+    ayahNumber: number,
+    pageNumber: number
+  ) => {
     const next: MushafBookmark = {
-      surahNumber: activeSurahMeta.number,
-      surahNameAr: activeSurahMeta.nameAr,
+      surahNumber,
+      surahNameAr,
       ayahNumber,
+      pageNumber,
       savedAt: new Date().toISOString(),
     };
     setBookmark(next);
     saveBookmark(next);
     adhanPlayer.playChime();
-    showToast(`🔖 تم حفظ الوقوف عند سورة ${activeSurahMeta.nameAr} • الآية ${toArabicDigits(ayahNumber)}`);
+    showToast(
+      `🔖 تم حفظ الوقوف عند سورة ${surahNameAr} · الآية ${toArabicDigits(ayahNumber)} · صـ ${toArabicDigits(pageNumber)}`
+    );
   };
 
   // 3. Munjijat & Interactive Tadabbur + Sakinah Ruqyah Modal
@@ -381,32 +373,37 @@ export const QuranSection: React.FC = () => {
 
   return (
     <div dir="rtl" className="w-full py-2 sm:py-4 text-right">
-      {/* Centered Royal Emerald & Gold Mobile-First Container (max-w-md) */}
-      <div className="max-w-md mx-auto rounded-[28px] bg-[#04130E] p-2.5 sm:p-3 border border-[#D4AF37]/30 shadow-[0_24px_65px_rgba(0,0,0,0.65)] theme-keep-light">
-        <div className="rounded-[22px] khazain-geo-pattern border border-[#D4AF37]/35 p-4 sm:p-5 space-y-5">
-          {/* 1. HEADER */}
-          <header className="flex items-center justify-between gap-3 pb-4 border-b border-[#D4AF37]/25">
-            <div className="space-y-0.5 min-w-0">
-              <h2 className="text-xl sm:text-2xl font-bold font-amiri text-[#F3D078] tracking-wide">
-                ۞ خزائن النور
-              </h2>
-              <p className="text-[11px] text-emerald-200/80 truncate">
-                المصحف كاملاً • التدبّر • الأذكار • السُنن
-              </p>
-            </div>
+      {/* Centered Mobile-First Stack: Featured 3D Cover Card + Royal Emerald Khazain Al-Noor */}
+      <div className="max-w-md mx-auto space-y-5">
+        <MushafTilawahCoverCard
+          bookmark={bookmark}
+          currentPage={activeMushafPage}
+          onContinueReading={openMushafAtSavedPage}
+          onEditPreferences={openMushafEditor}
+        />
 
-            <button
-              type="button"
-              onClick={() => {
-                setMushafView('index');
-                setIsMushafOpen(true);
-              }}
-              className="min-h-[42px] px-3.5 py-2 rounded-xl royal-gold-foil text-xs font-black shadow-[0_6px_18px_rgba(212,175,55,0.28)] hover:brightness-105 active:scale-[0.98] transition-all whitespace-nowrap shrink-0 flex items-center gap-1.5"
-            >
-              <span>📖</span>
-              <span>المصحف كاملاً</span>
-            </button>
-          </header>
+        <div className="rounded-[28px] bg-[#04130E] p-2.5 sm:p-3 border border-[#D4AF37]/30 shadow-[0_24px_65px_rgba(0,0,0,0.65)] theme-keep-light">
+          <div className="rounded-[22px] khazain-geo-pattern border border-[#D4AF37]/35 p-4 sm:p-5 space-y-5">
+            {/* 1. HEADER */}
+            <header className="flex items-center justify-between gap-3 pb-4 border-b border-[#D4AF37]/25">
+              <div className="space-y-0.5 min-w-0">
+                <h2 className="text-xl sm:text-2xl font-bold font-amiri text-[#F3D078] tracking-wide">
+                  ۞ خزائن النور
+                </h2>
+                <p className="text-[11px] text-emerald-200/80 truncate">
+                  التدبّر · المنجيات · الأذكار · السُنن
+                </p>
+              </div>
+
+              <button
+                type="button"
+                onClick={openMushafEditor}
+                className="min-h-[42px] px-3.5 py-2 rounded-xl royal-gold-foil text-xs font-black shadow-[0_6px_18px_rgba(212,175,55,0.28)] hover:brightness-105 active:scale-[0.98] transition-all whitespace-nowrap shrink-0 flex items-center gap-1.5"
+              >
+                <span>📖</span>
+                <span>مصحف التلاوة</span>
+              </button>
+            </header>
 
           {/* 2. DAILY AYAH KEY (مفتاح آية) */}
           <section className="rounded-2xl bg-[#0C2A21] border border-[#D4AF37]/35 p-4 space-y-3.5">
@@ -459,12 +456,12 @@ export const QuranSection: React.FC = () => {
             {/* Full Mushaf Launch Bar */}
             <button
               type="button"
-              onClick={() => openSurahInMushaf(bookmark.surahNumber)}
+              onClick={openMushafAtSavedPage}
               className="w-full min-h-[54px] rounded-xl bg-[#061812] border border-[#D4AF37]/45 hover:border-[#F3D078] p-3.5 text-right flex items-center justify-between gap-3 transition-all group"
             >
               <div className="space-y-0.5 min-w-0">
                 <div className="text-xs sm:text-sm font-bold text-[#F3D078] group-hover:text-white transition-colors">
-                  تصفّح المصحف الشريف كاملاً (١١٤ سورة)
+                  تصفّح مصحف التلاوة (٦٠٤ صفحات)
                 </div>
                 <div className="text-[11px] text-[#34D399] truncate tabular-nums">
                   🔖 علامة الوقوف المحفوظة: {formatBookmarkLabel(bookmark)}
@@ -819,228 +816,24 @@ export const QuranSection: React.FC = () => {
           </section>
         </div>
       </div>
+      </div>
 
       {/* ============================================================
-          MODAL 1: FULL-SCREEN 114-SURAH MUSHAF MODAL
+          MODAL 1: 604-PAGE 3D PAGE-FLIPPING MUSHAF AL-TILAWAH READER
          ============================================================ */}
-      {isMushafOpen && (
-        <div
-          dir="rtl"
-          className="fixed inset-0 z-[70] bg-[#04130E]/98 backdrop-blur-md flex flex-col text-right theme-keep-light"
-        >
-          {/* Sticky Mushaf Header */}
-          <div className="shrink-0 bg-[#071E17] border-b border-[#D4AF37]/35 px-4 py-3">
-            <div className="max-w-2xl mx-auto flex flex-wrap items-center justify-between gap-2.5">
-              <div className="flex items-center gap-2">
-                {mushafView === 'reader' && (
-                  <button
-                    type="button"
-                    onClick={() => setMushafView('index')}
-                    className="min-h-[40px] px-3 py-1.5 rounded-xl bg-[#0C2A21] border border-[#D4AF37]/35 text-xs font-bold text-[#F3D078] flex items-center gap-1"
-                  >
-                    <ChevronRight className="w-4 h-4" />
-                    <span>الفهرس</span>
-                  </button>
-                )}
-                <div>
-                  <h3 className="font-amiri text-lg sm:text-xl font-bold text-[#F3D078]">
-                    {mushafView === 'index'
-                      ? 'المصحف الشريف كاملاً (١١٤ سورة)'
-                      : `سورة ${activeSurahMeta.nameAr}`}
-                  </h3>
-                  <div className="text-[11px] text-[#34D399] tabular-nums">
-                    {mushafView === 'index'
-                      ? `🔖 علامة الوقوف: ${formatBookmarkLabel(bookmark)}`
-                      : `${activeSurahMeta.revelationType} • ${toArabicDigits(activeSurahMeta.ayahCount)} آية • برواية حفص عن عاصم`}
-                  </div>
-                </div>
-              </div>
-
-              <div className="flex items-center gap-1.5">
-                {mushafView === 'reader' && (
-                  <>
-                    <div className="flex items-center gap-0.5 bg-[#04130E] p-1 rounded-xl border border-[#D4AF37]/30">
-                      <button
-                        type="button"
-                        onClick={() => setMushafFontSize((s) => Math.max(18, s - 2))}
-                        className="min-w-[36px] min-h-[36px] rounded-lg text-xs font-bold text-slate-200 hover:text-[#F3D078]"
-                        title="تصغير الخط"
-                      >
-                        أ-
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setMushafFontSize((s) => Math.min(38, s + 2))}
-                        className="min-w-[36px] min-h-[36px] rounded-lg text-xs font-bold text-slate-200 hover:text-[#F3D078]"
-                        title="تكبير الخط"
-                      >
-                        أ+
-                      </button>
-                    </div>
-
-                    <button
-                      type="button"
-                      onClick={() => handleSaveBookmark(1)}
-                      className="min-h-[40px] px-3 py-1.5 rounded-xl royal-gold-foil text-xs font-black flex items-center gap-1"
-                    >
-                      <span>🔖 حفظ الوقوف</span>
-                    </button>
-                  </>
-                )}
-
-                <button
-                  type="button"
-                  onClick={() => setIsMushafOpen(false)}
-                  className="min-w-[40px] min-h-[40px] rounded-xl bg-[#0C2A21] border border-[#D4AF37]/35 text-slate-200 hover:text-[#F3D078] flex items-center justify-center"
-                  aria-label="إغلاق المصحف"
-                >
-                  <X className="w-5 h-5" />
-                </button>
-              </div>
-            </div>
-          </div>
-
-          {/* Mushaf Body */}
-          <div className="flex-1 overflow-y-auto px-4 py-5">
-            <div className="max-w-2xl mx-auto">
-              {mushafView === 'index' ? (
-                <div className="space-y-4">
-                  {/* Resume Bookmark Quick Bar */}
-                  <button
-                    type="button"
-                    onClick={() => openSurahInMushaf(bookmark.surahNumber)}
-                    className="w-full min-h-[48px] px-4 py-3 rounded-2xl emerald-badge flex items-center justify-between text-xs font-bold"
-                  >
-                    <span>🔖 متابعة القراءة من علامة الوقوف: {formatBookmarkLabel(bookmark)}</span>
-                    <ChevronLeft className="w-4 h-4" />
-                  </button>
-
-                  {/* Search Input */}
-                  <div className="relative">
-                    <Search className="w-4 h-4 text-slate-400 absolute right-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-                    <input
-                      type="text"
-                      value={mushafSearch}
-                      onChange={(e) => setMushafSearch(e.target.value)}
-                      placeholder="ابحث باسم السورة أو رقمها (١ - ١١٤)..."
-                      className="w-full min-h-[46px] pr-10 pl-4 rounded-xl bg-[#071E17] border border-[#D4AF37]/40 text-sm text-white placeholder-slate-400 focus:outline-none focus:border-[#F3D078]"
-                    />
-                  </div>
-
-                  {/* 114 Surahs Grid */}
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                    {filteredSurahs.map((s) => (
-                      <button
-                        key={s.number}
-                        type="button"
-                        onClick={() => openSurahInMushaf(s.number)}
-                        className="min-h-[58px] px-3.5 py-2.5 rounded-xl bg-[#071E17] border border-[#D4AF37]/30 hover:border-[#F3D078] hover:bg-[#0C2A21] flex items-center justify-between gap-3 text-right transition-all"
-                      >
-                        <div className="flex items-center gap-3 min-w-0">
-                          <span className="w-9 h-9 rounded-xl bg-[#04130E] border border-[#D4AF37]/45 text-xs font-mono font-bold tabular-nums text-[#F3D078] flex items-center justify-center shrink-0">
-                            {toArabicDigits(s.number)}
-                          </span>
-                          <div className="min-w-0">
-                            <div className="font-amiri text-base font-bold text-white truncate">
-                              سورة {s.nameAr}
-                            </div>
-                            <div className="text-[11px] text-slate-400 tabular-nums">
-                              {s.revelationType} • {toArabicDigits(s.ayahCount)} آية
-                            </div>
-                          </div>
-                        </div>
-                        <ChevronLeft className="w-4 h-4 text-[#D4AF37] shrink-0" />
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              ) : (
-                <div className="space-y-6">
-                  {loadingSurah ? (
-                    <div className="py-16 flex flex-col items-center justify-center gap-3 text-slate-300">
-                      <Loader2 className="w-8 h-8 animate-spin text-[#F3D078]" />
-                      <span className="text-sm">جاري فتح سورة {activeSurahMeta.nameAr}...</span>
-                    </div>
-                  ) : surahError ? (
-                    <div className="py-14 text-center space-y-3">
-                      <p className="text-sm text-rose-300">{surahError}</p>
-                      <button
-                        type="button"
-                        onClick={() => setReloadNonce((n) => n + 1)}
-                        className="min-h-[44px] px-5 py-2 rounded-xl royal-gold-foil text-xs font-black"
-                      >
-                        إعادة المحاولة
-                      </button>
-                    </div>
-                  ) : (
-                    <div className="rounded-3xl bg-[#071E17] border border-[#D4AF37]/40 p-5 sm:p-8 space-y-6">
-                      {/* Bismillah except Al-Fatiha (1) & At-Tawbah (9) */}
-                      {activeSurahMeta.number !== 1 && activeSurahMeta.number !== 9 && (
-                        <div className="text-center font-amiri text-2xl sm:text-3xl text-[#F3D078] pb-4 border-b border-[#D4AF37]/25">
-                          بِسْمِ اللَّهِ الرَّحْمَٰنِ الرَّحِيمِ
-                        </div>
-                      )}
-
-                      <div
-                        className="font-amiri text-right text-amber-50 leading-[2.45] select-text"
-                        style={{ fontSize: `${mushafFontSize}px` }}
-                      >
-                        {surahAyahs.map((ayah) => {
-                          const isBookmarkedHere =
-                            bookmark.surahNumber === activeSurahMeta.number &&
-                            bookmark.ayahNumber === ayah.numberInSurah;
-                          return (
-                            <React.Fragment key={ayah.numberInSurah}>
-                              <span
-                                onClick={() => handleSaveBookmark(ayah.numberInSurah)}
-                                title="اضغط لحفظ علامة الوقوف عند هذه الآية"
-                                className={`cursor-pointer rounded-lg px-0.5 transition-colors ${
-                                  isBookmarkedHere
-                                    ? 'bg-[#0A3628] text-[#34D399]'
-                                    : 'hover:bg-[#0C2A21]'
-                                }`}
-                              >
-                                {ayah.text}
-                              </span>{' '}
-                              <span className="inline-block text-[#F3D078] text-[0.82em] tabular-nums select-none mx-0.5">
-                                ﴿{toArabicDigits(ayah.numberInSurah)}﴾
-                              </span>{' '}
-                            </React.Fragment>
-                          );
-                        })}
-                      </div>
-
-                      <div className="text-center text-[11px] text-slate-400 pt-2">
-                        اضغط على أي آية لحفظ علامة الوقوف عندها تلقائياً
-                      </div>
-
-                      {/* Previous / Next Surah */}
-                      <div className="flex items-center justify-between gap-3 pt-4 border-t border-[#D4AF37]/25">
-                        <button
-                          type="button"
-                          disabled={activeSurahNumber <= 1}
-                          onClick={() => setActiveSurahNumber((n) => Math.max(1, n - 1))}
-                          className="min-h-[42px] px-4 py-2 rounded-xl bg-[#0C2A21] border border-[#D4AF37]/35 text-xs font-bold text-[#F3D078] disabled:opacity-40"
-                        >
-                          السورة السابقة
-                        </button>
-                        <button
-                          type="button"
-                          disabled={activeSurahNumber >= 114}
-                          onClick={() => setActiveSurahNumber((n) => Math.min(114, n + 1))}
-                          className="min-h-[42px] px-4 py-2 rounded-xl bg-[#0C2A21] border border-[#D4AF37]/35 text-xs font-bold text-[#F3D078] disabled:opacity-40"
-                        >
-                          السورة التالية
-                        </button>
-                      </div>
-                    </div>
-                  )}
-                </div>
-              )}
-            </div>
-          </div>
-        </div>
-      )}
+      <MushafTilawahReaderModal
+        isOpen={isMushafOpen}
+        initialView={mushafInitialView}
+        currentPage={activeMushafPage}
+        onPageChange={setActiveMushafPage}
+        bookmark={bookmark}
+        onSaveBookmark={handleSaveBookmark}
+        fontSize={mushafFontSize}
+        onFontSizeChange={setMushafFontSize}
+        readingTheme={mushafReadingTheme}
+        onToggleReadingTheme={handleToggleMushafTheme}
+        onClose={() => setIsMushafOpen(false)}
+      />
 
       {/* ============================================================
           MODAL 2: SAKINAH RUQYAH MODAL (🕊️ رقية السكينة)

@@ -531,8 +531,8 @@ export const Navbar: React.FC<NavbarProps> = ({
                         onClick={() => navigateToSection('quran')}
                         className={mobileTileClass(activeTab === 'quran')}
                       >
-                        <span className="text-sm leading-none text-[#F3D078]" aria-hidden="true">۞</span>
-                        <span className="text-[10px] leading-tight">خزائن النور</span>
+                        <BookOpen className="w-4 h-4 text-[#F3D078] shrink-0" />
+                        <span className="text-[10px] leading-tight">مصحف التلاوة</span>
                       </button>
                       <button
                         type="button"
@@ -906,8 +906,8 @@ export const Navbar: React.FC<NavbarProps> = ({
                   : 'text-slate-300 hover:text-[#fbbf24] hover:bg-[#072a22]/60 border border-transparent'
               }`}
             >
-              <span className="text-xs leading-none text-[#fbbf24]">۞</span>
-              <span>خزائن النور</span>
+              <BookOpen className="w-3.5 h-3.5 text-[#fbbf24]" />
+              <span>مصحف التلاوة</span>
             </button>
 
             <button

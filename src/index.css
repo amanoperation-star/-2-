@@ -524,9 +524,81 @@ html.tv-remote-focus-enabled.tv-remote-active :is(button, a, input, select, text
   .adhan-rise-glow,
   .adhan-mote-rise,
   .adhan-aurora-breathe,
-  .animate-ken-burns {
+  .animate-ken-burns,
+  .mushaf-page-flip-next,
+  .mushaf-page-flip-prev {
     animation: none !important;
   }
+  .mushaf-cover-leaf {
+    transition: none !important;
+  }
+}
+
+/* 3D Mushaf Al-Tilawah Cover Open & Page Flip Stage */
+.mushaf-book-perspective {
+  perspective: 1650px;
+}
+
+.mushaf-cover-leaf {
+  transform-origin: right center;
+  transform-style: preserve-3d;
+  transition: transform 0.62s cubic-bezier(0.22, 0.85, 0.3, 1), box-shadow 0.62s ease;
+  will-change: transform;
+}
+
+.mushaf-cover-leaf.is-opening {
+  transform: rotateY(112deg) translateZ(6px);
+  box-shadow: -28px 18px 46px rgba(24, 16, 4, 0.42);
+}
+
+@keyframes mushaf-page-flip-next {
+  0% {
+    transform: perspective(1700px) rotateY(-46deg) scale(0.98);
+    transform-origin: right center;
+    opacity: 0.72;
+    box-shadow: -18px 14px 38px rgba(42, 29, 8, 0.24);
+  }
+  55% {
+    transform: perspective(1700px) rotateY(-8deg) scale(0.995);
+    transform-origin: right center;
+    opacity: 0.96;
+  }
+  100% {
+    transform: perspective(1700px) rotateY(0deg) scale(1);
+    transform-origin: right center;
+    opacity: 1;
+    box-shadow: 0 18px 42px rgba(25, 17, 4, 0.14);
+  }
+}
+
+@keyframes mushaf-page-flip-prev {
+  0% {
+    transform: perspective(1700px) rotateY(46deg) scale(0.98);
+    transform-origin: left center;
+    opacity: 0.72;
+    box-shadow: 18px 14px 38px rgba(42, 29, 8, 0.24);
+  }
+  55% {
+    transform: perspective(1700px) rotateY(8deg) scale(0.995);
+    transform-origin: left center;
+    opacity: 0.96;
+  }
+  100% {
+    transform: perspective(1700px) rotateY(0deg) scale(1);
+    transform-origin: left center;
+    opacity: 1;
+    box-shadow: 0 18px 42px rgba(25, 17, 4, 0.14);
+  }
+}
+
+.mushaf-page-flip-next {
+  animation: mushaf-page-flip-next 0.42s cubic-bezier(0.22, 0.85, 0.3, 1);
+  will-change: transform, opacity;
+}
+
+.mushaf-page-flip-prev {
+  animation: mushaf-page-flip-prev 0.42s cubic-bezier(0.22, 0.85, 0.3, 1);
+  will-change: transform, opacity;
 }
 
 .no-scrollbar,

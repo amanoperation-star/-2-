@@ -134,7 +134,11 @@ export const HifzCompanionPanel: React.FC<HifzCompanionPanelProps> = ({ onTestRe
   };
 
   useEffect(() => {
-    const onStopMedia = () => stopAudio();
+    const onStopMedia = (evt: Event) => {
+      const detail = (evt as CustomEvent<{ source?: string }>)?.detail;
+      if (detail?.source === 'hifz') return;
+      stopAudio();
+    };
     window.addEventListener('mihrab_stop_background_media', onStopMedia);
     return () => {
       window.removeEventListener('mihrab_stop_background_media', onStopMedia);
@@ -206,6 +210,9 @@ export const HifzCompanionPanel: React.FC<HifzCompanionPanelProps> = ({ onTestRe
 
     adhanPlayer.stop();
     stopAudio();
+    window.dispatchEvent(
+      new CustomEvent('mihrab_stop_background_media', { detail: { source: 'hifz' } })
+    );
     const sessionId = ++sessionIdRef.current;
     const reciter =
       HIFZ_RECITERS.find((r) => r.id === hifzState.activeReciterId) || HIFZ_RECITERS[0];

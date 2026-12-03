@@ -5,6 +5,7 @@ import { PrayerTimesCard } from './components/PrayerTimesCard';
 import { PrayerTracker } from './components/PrayerTracker';
 import { QiblaCompass } from './components/QiblaCompass';
 import { AdhkarSection } from './components/AdhkarSection';
+import { MorningEveningAdhkarSection } from './components/MorningEveningAdhkarSection';
 import { QuranSection } from './components/QuranSection';
 import { AiAssistant } from './components/AiAssistant';
 import { CommuteWirdSection } from './components/CommuteWirdSection';
@@ -27,6 +28,13 @@ import { ScheduledAdhkarModal, ScheduledAdhkarModalState } from './components/Sc
 import { LastThirdNightModal } from './components/LastThirdNightModal';
 import { AsmaAllahModal } from './components/AsmaAllahModal';
 import { AsmaAllahSection } from './components/AsmaAllahSection';
+import { AppVersionModal } from './components/AppVersionModal';
+import { UpdateWelcomeModal } from './components/UpdateWelcomeModal';
+import {
+  APP_RELEASE_INFO,
+  hasSeenLatestRelease,
+  markLatestReleaseSeen,
+} from './utils/appReleaseInfo';
 import {
   clearSchedulerFiredPrefix,
   createPrecisionClockTicker,
@@ -764,6 +772,10 @@ export default function App() {
     return new URLSearchParams(window.location.search).get('shortcut') === 'istikhara';
   });
   const [isWidgetStudioOpen, setIsWidgetStudioOpen] = useState(false);
+  const [isVersionModalOpen, setIsVersionModalOpen] = useState(false);
+  const [hasUnseenUpdate, setHasUnseenUpdate] = useState<boolean>(() => !hasSeenLatestRelease());
+  const [showUpdateWelcomeModal, setShowUpdateWelcomeModal] = useState(false);
+  const updateWelcomeCheckedRef = React.useRef<boolean>(false);
   const [widgetConfig, setWidgetConfig] = useState<WidgetStudioConfig>(() => loadWidgetConfig());
   const handleUpdateWidgetConfig = (partial: Partial<WidgetStudioConfig>) => {
     setWidgetConfig((prev) => {
@@ -909,6 +921,36 @@ export default function App() {
   prayerTimesRef.current = prayerTimes;
   const fullScreenAdhanOpenRef = React.useRef<boolean>(false);
   fullScreenAdhanOpenRef.current = fullScreenAdhanState.isOpen;
+
+  useEffect(() => {
+    if (updateWelcomeCheckedRef.current) return;
+    if (
+      standaloneWidgetConfig ||
+      showSplashOverlay ||
+      fullScreenAdhanState.isOpen ||
+      isSettingsOpen ||
+      isStandbyModeOpen
+    ) {
+      return;
+    }
+    if (hasSeenLatestRelease()) {
+      updateWelcomeCheckedRef.current = true;
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      if (!fullScreenAdhanOpenRef.current) {
+        updateWelcomeCheckedRef.current = true;
+        setShowUpdateWelcomeModal(true);
+      }
+    }, 450);
+    return () => window.clearTimeout(timer);
+  }, [
+    standaloneWidgetConfig,
+    showSplashOverlay,
+    fullScreenAdhanState.isOpen,
+    isSettingsOpen,
+    isStandbyModeOpen,
+  ]);
   const deferredSalawatPendingRef = React.useRef<boolean>(false);
   const lastCompletedAdhanTargetMsRef = React.useRef<number>(0);
   const salawatResumeAfterMsRef = React.useRef<number>(0);
@@ -1211,7 +1253,12 @@ export default function App() {
       if (options?.isPreview) {
         void adhanPlayer.unlockAudio();
       }
-      if (settings.duhaReminderSoundEnabled !== false && !settings.meetingModeEnabled) {
+      if (
+        settings.duhaReminderSoundEnabled !== false &&
+        !settings.meetingModeEnabled &&
+        (options?.isPreview ||
+          (!fullScreenAdhanOpenRef.current && !adhanPlayer.isCurrentlyPlayingAdhanOrDua()))
+      ) {
         playDuhaVerseAudio(verse, reciter, true);
       }
       if (!options?.isPreview && settings.notificationsEnabled) {
@@ -2300,7 +2347,12 @@ export default function App() {
         setForcedPeriodicItemId(null);
         setIsPeriodicPopupOpen(true);
 
-        if (settings.periodicReminderSoundEnabled && !settings.meetingModeEnabled) {
+        if (
+          settings.periodicReminderSoundEnabled &&
+          !settings.meetingModeEnabled &&
+          !fullScreenAdhanOpenRef.current &&
+          adhanPlayer.getState() === 'idle'
+        ) {
           adhanPlayer.playPeriodicChime(settings.volume ?? 0.8);
         }
 
@@ -2596,13 +2648,17 @@ export default function App() {
 
       const activeAudio = adhanPlayer.getActiveType();
       const audioState = adhanPlayer.getState();
+      const adhanConflict = evaluateAdhanSalawatConflict({
+        nowMs,
+        prayerTimes: prayerTimesRef.current,
+        settings: settingsRef.current,
+        completedAdhanTargetMs: lastCompletedAdhanTargetMsRef.current,
+      });
       if (
-        (audioState === 'playing' || audioState === 'loading') &&
-        (activeAudio === 'adhan' ||
-          activeAudio === 'dua' ||
-          activeAudio === 'iqama' ||
-          activeAudio === 'pre_adhan_reminder' ||
-          activeAudio === 'asma_allah')
+        fullScreenAdhanOpenRef.current ||
+        adhanConflict.blocked ||
+        ((audioState === 'playing' || audioState === 'loading') &&
+          activeAudio !== 'none')
       ) {
         return;
       }
@@ -2794,7 +2850,11 @@ export default function App() {
           const tonight = pickTonightQiyamSelection(nightCycleKey);
           const reciterInfo = QIYAM_RECITERS[tonight.reciterId];
 
-          if (!settings.meetingModeEnabled) {
+          if (
+            !settings.meetingModeEnabled &&
+            !fullScreenAdhanOpenRef.current &&
+            !adhanPlayer.isCurrentlyPlayingAdhanOrDua()
+          ) {
             void adhanPlayer
               .playQiyamRecitation(
                 buildQiyamVerseAudioUrlSets(tonight.verse, tonight.reciterId),
@@ -2863,7 +2923,12 @@ export default function App() {
             } catch {
               // ignore storage errors
             }
-            if (!settings.meetingModeEnabled && settings.lastThirdFadeInAlarm !== false) {
+            if (
+              !settings.meetingModeEnabled &&
+              settings.lastThirdFadeInAlarm !== false &&
+              !fullScreenAdhanOpenRef.current &&
+              !adhanPlayer.isCurrentlyPlayingAdhanOrDua()
+            ) {
               adhanPlayer.playGentleFadeInAlarm();
             }
             if (settings.notificationsEnabled !== false) {
@@ -2894,7 +2959,12 @@ export default function App() {
             } catch {
               // ignore storage errors
             }
-            if (!settings.meetingModeEnabled && settings.lastThirdFadeInAlarm !== false) {
+            if (
+              !settings.meetingModeEnabled &&
+              settings.lastThirdFadeInAlarm !== false &&
+              !fullScreenAdhanOpenRef.current &&
+              !adhanPlayer.isCurrentlyPlayingAdhanOrDua()
+            ) {
               adhanPlayer.playGentleFadeInAlarm();
             }
             if (settings.notificationsEnabled !== false) {
@@ -4019,6 +4089,8 @@ export default function App() {
               isGlobalFullScreenAdhanOpen={fullScreenAdhanState.isOpen}
               onOpenLastThirdModal={() => setIsLastThirdModalOpen(true)}
               onDetectGpsLocation={handleDetectGpsLocation}
+              hasUnseenUpdate={hasUnseenUpdate}
+              onOpenVersionModal={() => setIsVersionModalOpen(true)}
             />
           )}
 
@@ -4073,13 +4145,20 @@ export default function App() {
             />
           )}
 
-          {(activeTab === 'adhkar' || activeTab === 'adhkar_schedule') && (
+          {activeTab === 'adhkar' && (
             <AdhkarSection
               settings={settings}
               onUpdateSettings={handleUpdateSettings}
               onNavigateHome={() => setActiveTab('times')}
+            />
+          )}
+
+          {activeTab === 'adhkar_schedule' && (
+            <MorningEveningAdhkarSection
+              settings={settings}
+              onUpdateSettings={handleUpdateSettings}
+              onNavigateHome={() => setActiveTab('times')}
               prayerTimes={prayerTimes}
-              openSchedulePanel={activeTab === 'adhkar_schedule'}
               onOpenScheduledAdhkarModal={(period) => {
                 const targetTime =
                   period === 'morning'
@@ -4775,10 +4854,46 @@ export default function App() {
         <OfflineIndicator />
 
         {/* Footer */}
-        <footer className="bg-[#031410]/85 backdrop-blur-md border-t border-[#e5b869]/20 py-4 text-center text-xs text-[#e5b869]/75">
-          تطبيق مواقيت الصلاة والأذان الشامل · حساب فلكي رسمي دقيق · جميع الحقوق محفوظة © {new Date().getFullYear()}
+        <footer className="bg-[#031410]/85 backdrop-blur-md border-t border-[#e5b869]/20 py-4 px-4 text-center text-xs text-[#e5b869]/75 flex flex-wrap items-center justify-center gap-x-2 gap-y-1">
+          <span>
+            تطبيق مواقيت الصلاة والأذان الشامل · حساب فلكي رسمي دقيق · جميع الحقوق محفوظة ©{' '}
+            {new Date().getFullYear()}
+          </span>
+          <span aria-hidden="true" className="text-[#e5b869]/40">
+            ·
+          </span>
+          <button
+            type="button"
+            onClick={() => setIsVersionModalOpen(true)}
+            className="font-bold text-[#F3D078] hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#D4AF37] rounded px-1 py-0.5 cursor-pointer tabular-nums"
+          >
+            الإصدار {APP_RELEASE_INFO.version} · المميزات وسجل التحديثات
+          </button>
         </footer>
       </div>
+
+      {/* App Version, Features Directory & Release Changelog Modal */}
+      <AppVersionModal
+        isOpen={isVersionModalOpen}
+        onClose={() => setIsVersionModalOpen(false)}
+        onSeenRelease={() => setHasUnseenUpdate(false)}
+      />
+
+      {/* One-Time Post-Update Welcome Modal */}
+      <UpdateWelcomeModal
+        isOpen={showUpdateWelcomeModal && !fullScreenAdhanState.isOpen && !showSplashOverlay}
+        onDismiss={() => {
+          markLatestReleaseSeen();
+          setHasUnseenUpdate(false);
+          setShowUpdateWelcomeModal(false);
+        }}
+        onExploreFeatures={() => {
+          markLatestReleaseSeen();
+          setHasUnseenUpdate(false);
+          setShowUpdateWelcomeModal(false);
+          setIsVersionModalOpen(true);
+        }}
+      />
 
       {/* Independent Spiritual Audio Splash Overlay (does not modify main app screen) */}
       <SpiritualSplashOverlay

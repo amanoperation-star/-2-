@@ -23,6 +23,7 @@ import {
 } from '../utils/jumuahData';
 import { KahfShareCardModal } from './KahfShareCardModal';
 import { resolvePlayableAudioUrl } from '../utils/offlineAudioManager';
+import { adhanPlayer } from '../utils/audioAdhan';
 
 interface SurahKahfCompanionProps {
   isJumuahActive: boolean;
@@ -80,6 +81,7 @@ export const SurahKahfCompanion: React.FC<SurahKahfCompanionProps> = ({
   const [audioStatus, setAudioStatus] = useState<'idle' | 'loading' | 'playing'>('idle');
   const [audioError, setAudioError] = useState<string>('');
   const audioRef = useRef<HTMLAudioElement | null>(null);
+  const kahfSessionRef = useRef<number>(0);
   const readerRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
@@ -87,7 +89,10 @@ export const SurahKahfCompanion: React.FC<SurahKahfCompanionProps> = ({
   }, [progress]);
 
   useEffect(() => {
-    const stopKahfAudio = () => {
+    const stopKahfAudio = (evt?: Event) => {
+      const detail = (evt as CustomEvent<{ source?: string }>)?.detail;
+      if (detail?.source === 'kahf') return;
+      kahfSessionRef.current += 1;
       if (audioRef.current) {
         audioRef.current.pause();
         audioRef.current.src = '';
@@ -97,6 +102,7 @@ export const SurahKahfCompanion: React.FC<SurahKahfCompanionProps> = ({
     window.addEventListener('mihrab_stop_background_media', stopKahfAudio);
     return () => {
       window.removeEventListener('mihrab_stop_background_media', stopKahfAudio);
+      kahfSessionRef.current += 1;
       if (audioRef.current) {
         audioRef.current.pause();
         audioRef.current.src = '';
@@ -169,6 +175,7 @@ export const SurahKahfCompanion: React.FC<SurahKahfCompanionProps> = ({
   const handleToggleSurahAudio = async () => {
     setAudioError('');
     if (audioStatus === 'playing' || audioStatus === 'loading') {
+      kahfSessionRef.current += 1;
       if (audioRef.current) {
         audioRef.current.pause();
         audioRef.current.src = '';
@@ -176,6 +183,12 @@ export const SurahKahfCompanion: React.FC<SurahKahfCompanionProps> = ({
       setAudioStatus('idle');
       return;
     }
+
+    adhanPlayer.stop();
+    window.dispatchEvent(
+      new CustomEvent('mihrab_stop_background_media', { detail: { source: 'kahf' } })
+    );
+    const sessionId = ++kahfSessionRef.current;
 
     const reciter = KAHF_RECITERS.find((r) => r.id === selectedReciterId) || KAHF_RECITERS[0];
     try {
@@ -185,18 +198,31 @@ export const SurahKahfCompanion: React.FC<SurahKahfCompanionProps> = ({
       }
       const audio = audioRef.current;
       const playableUrl = await resolvePlayableAudioUrl(reciter.url);
+      if (kahfSessionRef.current !== sessionId) return;
       audio.src = playableUrl;
-      audio.onplaying = () => setAudioStatus('playing');
-      audio.onended = () => setAudioStatus('idle');
+      audio.onplaying = () => {
+        if (kahfSessionRef.current === sessionId) setAudioStatus('playing');
+      };
+      audio.onended = () => {
+        if (kahfSessionRef.current === sessionId) setAudioStatus('idle');
+      };
       audio.onerror = () => {
-        setAudioStatus('idle');
-        setAudioError('تعذر تشغيل التلاوة الصوتية حالياً، يمكنك متابعة القراءة النصية.');
+        if (kahfSessionRef.current === sessionId) {
+          setAudioStatus('idle');
+          setAudioError('تعذر تشغيل التلاوة الصوتية حالياً، يمكنك متابعة القراءة النصية.');
+        }
       };
       await audio.play();
+      if (kahfSessionRef.current !== sessionId) {
+        audio.pause();
+        return;
+      }
       setAudioStatus('playing');
     } catch {
-      setAudioStatus('idle');
-      setAudioError('تعذر تشغيل التلاوة الصوتية حالياً، تأكد من اتصال الإنترنت.');
+      if (kahfSessionRef.current === sessionId) {
+        setAudioStatus('idle');
+        setAudioError('تعذر تشغيل التلاوة الصوتية حالياً، تأكد من اتصال الإنترنت.');
+      }
     }
   };
 

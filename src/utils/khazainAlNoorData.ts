@@ -1,4 +1,5 @@
 import { toArabicDigits } from './khatmaData';
+import { getSurahStartPage } from './hifzData';
 
 export interface AyahKeyMessage {
   id: string;
@@ -59,16 +60,20 @@ export interface FeelingCategory {
   duas: FeelingDuaEntry[];
 }
 
+export type MushafReadingTheme = 'cream' | 'dark';
+
 export interface MushafBookmark {
   surahNumber: number;
   surahNameAr: string;
   ayahNumber: number;
+  pageNumber?: number;
   savedAt: string;
 }
 
 export const KHAZAIN_STORAGE_KEYS = {
   bookmark: 'khazain_mushaf_bookmark_v1',
   fontSize: 'khazain_mushaf_font_size_v1',
+  readingTheme: 'khazain_mushaf_reading_theme_v1',
   dhikrCountsPrefix: 'khazain_dhikr_counts_v1_',
   revivedSunanPrefix: 'khazain_revived_sunan_v1_',
 };
@@ -522,6 +527,7 @@ export function loadSavedBookmark(): MushafBookmark {
     surahNumber: 18,
     surahNameAr: 'الكهف',
     ayahNumber: 1,
+    pageNumber: getSurahStartPage(18),
     savedAt: '',
   };
   if (typeof window === 'undefined') return fallback;
@@ -535,10 +541,17 @@ export function loadSavedBookmark(): MushafBookmark {
       parsed.surahNumber <= 114 &&
       typeof parsed.surahNameAr === 'string'
     ) {
+      const resolvedPage =
+        typeof parsed.pageNumber === 'number' &&
+        parsed.pageNumber >= 1 &&
+        parsed.pageNumber <= 604
+          ? Math.floor(parsed.pageNumber)
+          : getSurahStartPage(parsed.surahNumber);
       return {
         surahNumber: parsed.surahNumber,
         surahNameAr: parsed.surahNameAr,
         ayahNumber: Math.max(1, Number(parsed.ayahNumber) || 1),
+        pageNumber: resolvedPage,
         savedAt: String(parsed.savedAt || ''),
       };
     }
@@ -557,6 +570,29 @@ export function saveBookmark(bookmark: MushafBookmark): void {
   }
 }
 
+export function loadMushafReadingTheme(): MushafReadingTheme {
+  if (typeof window === 'undefined') return 'cream';
+  try {
+    const raw = localStorage.getItem(KHAZAIN_STORAGE_KEYS.readingTheme);
+    return raw === 'dark' ? 'dark' : 'cream';
+  } catch {
+    return 'cream';
+  }
+}
+
+export function saveMushafReadingTheme(theme: MushafReadingTheme): void {
+  if (typeof window === 'undefined') return;
+  try {
+    localStorage.setItem(KHAZAIN_STORAGE_KEYS.readingTheme, theme);
+  } catch {
+    // ignore
+  }
+}
+
 export function formatBookmarkLabel(b: MushafBookmark): string {
-  return `سورة ${b.surahNameAr} • الآية ${toArabicDigits(b.ayahNumber)}`;
+  const pagePart =
+    typeof b.pageNumber === 'number' && b.pageNumber >= 1
+      ? ` · صـ ${toArabicDigits(b.pageNumber)}`
+      : '';
+  return `سورة ${b.surahNameAr} · الآية ${toArabicDigits(b.ayahNumber)}${pagePart}`;
 }

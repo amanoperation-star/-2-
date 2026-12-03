@@ -353,18 +353,27 @@ public class BackgroundAlarmReceiver extends BroadcastReceiver {
             }
         }
 
-        // Dismiss any active Salawat notification immediately when Adhan triggers
+        // Dismiss any active Salawat, Pre-Adhan, Last Third, Asma notification or floating overlay immediately when Adhan triggers
         PrayerNotificationHelper.cancelSalawatNotification(context);
+        PrayerNotificationHelper.cancelPreAdhanNotification(context);
+        PrayerNotificationHelper.cancelLastThirdNotification(context);
+        PrayerNotificationHelper.cancelAsmaAllahNotification(context);
+        PeriodicOverlayService.dismissIfActive();
 
         boolean screenOffOrLocked = isScreenOffOrLocked(context);
 
         // If user is actively viewing Mihrab with screen unlocked right now, hand off to React FullScreenAdhanModal
         if (!isTest && MainActivity.isAppInForeground && !screenOffOrLocked) {
-            if (MihrabAudioService.isSalawatPlaying()) {
+            if (
+                MihrabAudioService.isSalawatPlaying()
+                    || MihrabAudioService.isAsmaServiceActive()
+                    || MihrabAudioService.isLastThirdPlaying()
+                    || MihrabAudioService.isPrayerAlertAudioActive()
+            ) {
                 try {
-                    Intent stopSalawat = new Intent(context, MihrabAudioService.class);
-                    stopSalawat.setAction(MihrabAudioService.ACTION_STOP);
-                    context.startService(stopSalawat);
+                    Intent stopAux = new Intent(context, MihrabAudioService.class);
+                    stopAux.setAction(MihrabAudioService.ACTION_STOP);
+                    context.startService(stopAux);
                 } catch (Exception ignored) {
                     // ignore
                 }
@@ -390,11 +399,16 @@ public class BackgroundAlarmReceiver extends BroadcastReceiver {
         }
 
         if (meetingMode && !isTest) {
-            if (MihrabAudioService.isSalawatPlaying()) {
+            if (
+                MihrabAudioService.isSalawatPlaying()
+                    || MihrabAudioService.isAsmaServiceActive()
+                    || MihrabAudioService.isLastThirdPlaying()
+                    || MihrabAudioService.isPrayerAlertAudioActive()
+            ) {
                 try {
-                    Intent stopSalawat = new Intent(context, MihrabAudioService.class);
-                    stopSalawat.setAction(MihrabAudioService.ACTION_STOP);
-                    context.startService(stopSalawat);
+                    Intent stopAux = new Intent(context, MihrabAudioService.class);
+                    stopAux.setAction(MihrabAudioService.ACTION_STOP);
+                    context.startService(stopAux);
                 } catch (Exception ignored) {
                     // ignore
                 }
@@ -557,11 +571,13 @@ public class BackgroundAlarmReceiver extends BroadcastReceiver {
             return;
         }
 
-        // Prevent overlap if inside 5-minute pre-Adhan guard window, active Adhan/Dua, or Pre-Adhan/Iqama audio
+        // Prevent overlap if inside 5-minute pre-Adhan guard window, active Adhan/Dua, Asma, Last Third, or Pre-Adhan/Iqama audio
         if (!isTest) {
             boolean adhanOrPrayerAudioBusy =
                 MihrabAudioService.isAdhanServiceActive()
-                    || MihrabAudioService.isPrayerAlertAudioActive();
+                    || MihrabAudioService.isPrayerAlertAudioActive()
+                    || MihrabAudioService.isAsmaServiceActive()
+                    || MihrabAudioService.isLastThirdPlaying();
             long[] conflictWindow = BackgroundReminderScheduler.findActiveAdhanConflictWindow(
                 context,
                 root,
@@ -570,9 +586,9 @@ public class BackgroundAlarmReceiver extends BroadcastReceiver {
             if (adhanOrPrayerAudioBusy || conflictWindow != null) {
                 BackgroundReminderScheduler.setSalawatDeferredPending(context, true);
                 PrayerNotificationHelper.cancelSalawatNotification(context);
-                long fallbackRetryAt = adhanOrPrayerAudioBusy
-                    ? (nowMs + 90_000L)
-                    : conflictWindow[1];
+                long fallbackRetryAt = conflictWindow != null
+                    ? conflictWindow[1]
+                    : (MihrabAudioService.isAdhanServiceActive() ? (nowMs + 90_000L) : (nowMs + 45_000L));
                 BackgroundReminderScheduler.scheduleSalawatRetryAt(context, fallbackRetryAt);
                 return;
             }
@@ -664,7 +680,8 @@ public class BackgroundAlarmReceiver extends BroadcastReceiver {
         if (!isTest && BackgroundReminderScheduler.isNowWithinPeriodicQuietHours(context)) return;
         if (!isTest && MainActivity.isAppInForeground) return;
 
-        boolean effectiveSound = soundEnabled && !meetingMode;
+        boolean audioBusy = !isTest && MihrabAudioService.isAnyForegroundAudioBusy();
+        boolean effectiveSound = soundEnabled && !meetingMode && !audioBusy;
         JSONObject picked = pickPeriodicItem(context, pool, contentType, null);
         String itemId = picked.optString("id", "verse_1");
         String itemType = picked.optString("type", "quran");
@@ -675,6 +692,7 @@ public class BackgroundAlarmReceiver extends BroadcastReceiver {
         boolean canShowFloatingOverlay =
             overlayEnabled
                 && WidgetBridgePlugin.canDrawOverlays(context)
+                && (isTest || (!MihrabAudioService.isAdhanServiceActive() && !MihrabAudioService.isAsmaServiceActive()))
                 && (isTest || isDeviceUnlockedAndInteractive(context));
 
         if (canShowFloatingOverlay) {
@@ -921,8 +939,8 @@ public class BackgroundAlarmReceiver extends BroadcastReceiver {
             KEY_PRE_ADHAN_ROTATE_IDX
         );
 
-        if ((meetingMode || !soundEnabled) && !isTest) {
-            if (meetingMode) {
+        if ((meetingMode || !soundEnabled || (!isTest && MihrabAudioService.isAdhanServiceActive())) && !isTest) {
+            if (meetingMode && !MihrabAudioService.isAdhanServiceActive()) {
                 triggerGentleVibration(context);
             }
             if (notificationsEnabled) {
@@ -1056,8 +1074,8 @@ public class BackgroundAlarmReceiver extends BroadcastReceiver {
             KEY_IQAMA_ROTATE_IDX
         );
 
-        if ((meetingMode || !autoPlayEnabled) && !isTest) {
-            if (meetingMode) {
+        if ((meetingMode || !autoPlayEnabled || (!isTest && MihrabAudioService.isAdhanServiceActive())) && !isTest) {
+            if (meetingMode && !MihrabAudioService.isAdhanServiceActive()) {
                 triggerGentleVibration(context);
             }
             if (notificationsEnabled && PrayerNotificationHelper.hasNotificationPermission(context)) {
@@ -1069,7 +1087,7 @@ public class BackgroundAlarmReceiver extends BroadcastReceiver {
                         prayerKey,
                         prayerNameAr,
                         cityNameAr,
-                        meetingMode ? "وضع الاجتماع الصامت" : "",
+                        meetingMode ? "وضع الاجتماع الصامت" : preset.sheikhNameAr,
                         mosqueTheme
                     )
                 );
@@ -1208,14 +1226,16 @@ public class BackgroundAlarmReceiver extends BroadcastReceiver {
             return;
         }
 
-        if (meetingMode && !isTest) {
-            triggerGentleVibration(context);
+        if ((meetingMode || (!isTest && (MihrabAudioService.isAdhanServiceActive() || MihrabAudioService.isPrayerAlertAudioActive()))) && !isTest) {
+            if (meetingMode && !MihrabAudioService.isAdhanServiceActive()) {
+                triggerGentleVibration(context);
+            }
             if (notificationsEnabled) {
                 PrayerNotificationHelper.showLastThirdNotification(
                     context,
                     verseText,
                     verseSurah,
-                    "وضع الاجتماع الصامت",
+                    meetingMode ? "وضع الاجتماع الصامت" : reciterNameAr,
                     fajrTime12
                 );
             }
@@ -1344,6 +1364,20 @@ public class BackgroundAlarmReceiver extends BroadcastReceiver {
                     BackgroundReminderScheduler.scheduleNextAsmaNoAdvance(context);
                     return;
                 }
+            }
+
+            boolean foregroundAudioBusy = MihrabAudioService.isAnyForegroundAudioBusy();
+            long[] conflictWindow = BackgroundReminderScheduler.findActiveAdhanConflictWindow(
+                context,
+                root,
+                nowMs
+            );
+            if (foregroundAudioBusy || conflictWindow != null) {
+                long retryAtMs = conflictWindow != null
+                    ? conflictWindow[1]
+                    : (MihrabAudioService.isAdhanServiceActive() ? (nowMs + 90_000L) : (nowMs + 45_000L));
+                BackgroundReminderScheduler.scheduleAsmaRetryAt(context, retryAtMs);
+                return;
             }
 
             if (!dedupeKey.isEmpty()) {

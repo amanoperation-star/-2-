@@ -66,6 +66,7 @@ import { evaluateFastingCalculator, loadFastingIntent, saveFastingIntent } from 
 import { SunnahRadarCard } from './SunnahRadarCard';
 import { QuietModeHomeCard } from './QuietModeHomeCard';
 import { QuietModeModal } from './QuietModeModal';
+import { AppVersionHomeBadge } from './AppVersionHomeBadge';
 import { controlNativeAdhan, isNativeAndroidApp } from '../utils/nativeAndroidBridge';
 import {
   QUIET_MODE_UPDATED_EVENT,
@@ -105,6 +106,8 @@ interface PrayerTimesCardProps {
   isGlobalFullScreenAdhanOpen?: boolean;
   onOpenLastThirdModal?: () => void;
   onDetectGpsLocation?: () => Promise<{ ok: boolean; message: string }>;
+  hasUnseenUpdate?: boolean;
+  onOpenVersionModal?: () => void;
 }
 
 interface PrayerInfo {
@@ -194,6 +197,8 @@ export const PrayerTimesCard: React.FC<PrayerTimesCardProps> = ({
   isGlobalFullScreenAdhanOpen = false,
   onOpenLastThirdModal,
   onDetectGpsLocation,
+  hasUnseenUpdate = false,
+  onOpenVersionModal,
 }) => {
   const [currentTime, setCurrentTime] = useState<Date>(new Date());
   const [nextPrayerKey, setNextPrayerKey] = useState<PrayerName>('fajr');
@@ -1686,6 +1691,13 @@ export const PrayerTimesCard: React.FC<PrayerTimesCardProps> = ({
         onToggleInstantQuiet={handleQuickToggleQuietMode}
         onOpenQuietModal={() => setIsQuietModeOpen(true)}
       />
+
+      {onOpenVersionModal && (
+        <AppVersionHomeBadge
+          hasUnseenUpdate={hasUnseenUpdate}
+          onOpenVersionModal={onOpenVersionModal}
+        />
+      )}
 
       {/* Unified Ultra-Compact Islamic Mihrab Box: Forgotten Sunnah + Sujud Sahw */}
       <SunnahRadarCard

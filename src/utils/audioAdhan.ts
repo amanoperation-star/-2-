@@ -1080,6 +1080,9 @@ class AdhanPlayerManager {
   private shortDhikrRotationIndex: number = 0;
   private fallbackDhikrText: string | null = null;
   private audioPlayNonce: number = 0;
+  private speechPlayNonce: number = 0;
+  private synthTimeoutId: number | null = null;
+  private synthOscillators: OscillatorNode[] = [];
   private lastFailedAttemptKey: string | null = null;
   private urlRetryTimeoutId: number | null = null;
   private skipNextAutoCache: boolean = false;
@@ -1455,6 +1458,100 @@ class AdhanPlayerManager {
     this.notifyProgress(this.currentTime, this.duration, clamped * 100);
   }
 
+  private stopAdhanSynth(): void {
+    if (this.synthTimeoutId !== null) {
+      window.clearTimeout(this.synthTimeoutId);
+      this.synthTimeoutId = null;
+    }
+    if (this.synthOscillators.length > 0) {
+      for (const osc of this.synthOscillators) {
+        try {
+          osc.stop();
+        } catch {
+          // ignore already stopped oscillator
+        }
+        try {
+          osc.disconnect();
+        } catch {
+          // ignore disconnect errors
+        }
+      }
+      this.synthOscillators = [];
+    }
+  }
+
+  private stopOtherStreamsFor(source: ActiveAudioType): void {
+    this.stopAdhanSynth();
+    this.speechPlayNonce++;
+    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+      if (window.speechSynthesis.speaking || window.speechSynthesis.pending) {
+        window.speechSynthesis.cancel();
+      }
+    }
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(
+        new CustomEvent('mihrab_stop_background_media', { detail: { source } })
+      );
+    }
+    if (source !== 'adhan' && source !== 'dua') {
+      if (this.autoDuaTimeoutId !== null) {
+        window.clearTimeout(this.autoDuaTimeoutId);
+        this.autoDuaTimeoutId = null;
+      }
+    }
+    if (source !== 'adhan' && source !== 'dua' && source !== 'adhkar') {
+      this.audioPlayNonce++;
+      if (this.urlRetryTimeoutId !== null) {
+        window.clearTimeout(this.urlRetryTimeoutId);
+        this.urlRetryTimeoutId = null;
+      }
+      if (this.audio && !this.audio.paused) {
+        this.audio.pause();
+        this.audio.currentTime = 0;
+      }
+    }
+    if (source !== 'salawat') {
+      this.salawatPlayNonce++;
+      if (this.salawatTimeoutId !== null) {
+        window.clearTimeout(this.salawatTimeoutId);
+        this.salawatTimeoutId = null;
+      }
+      if (this.salawatAudio && !this.salawatAudio.paused) {
+        this.salawatAudio.pause();
+        this.salawatAudio.currentTime = 0;
+      }
+    }
+    if (source !== 'pre_adhan_reminder') {
+      this.preAdhanPlayNonce++;
+      if (this.preAdhanAudio && !this.preAdhanAudio.paused) {
+        this.preAdhanAudio.pause();
+        this.preAdhanAudio.currentTime = 0;
+      }
+    }
+    if (source !== 'iqama') {
+      this.iqamaPlayNonce++;
+      if (this.iqamaAudio && !this.iqamaAudio.paused) {
+        this.iqamaAudio.pause();
+        this.iqamaAudio.currentTime = 0;
+      }
+    }
+    if (source !== 'qiyam_verse') {
+      this.qiyamPlayNonce++;
+      this.qiyamOnEndedCallback = null;
+      if (this.qiyamAudio && !this.qiyamAudio.paused) {
+        this.qiyamAudio.pause();
+        this.qiyamAudio.currentTime = 0;
+      }
+    }
+    if (source !== 'asma_allah') {
+      this.asmaPlayNonce++;
+      if (this.asmaAudio && !this.asmaAudio.paused) {
+        this.asmaAudio.pause();
+        this.asmaAudio.currentTime = 0;
+      }
+    }
+  }
+
   // Play real MP3 Adhan with automatic fallback
   public async playAdhan(
     reciterId: string = 'makkah',
@@ -1466,39 +1563,11 @@ class AdhanPlayerManager {
       window.clearTimeout(this.autoDuaTimeoutId);
       this.autoDuaTimeoutId = null;
     }
-    this.salawatPlayNonce++;
-    if (this.salawatTimeoutId !== null) {
-      window.clearTimeout(this.salawatTimeoutId);
-      this.salawatTimeoutId = null;
-    }
-    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
-      window.speechSynthesis.cancel();
-    }
+    this.stopOtherStreamsFor('adhan');
     if (typeof window !== 'undefined') {
-      window.dispatchEvent(new CustomEvent('mihrab_stop_background_media'));
       window.dispatchEvent(
         new CustomEvent('mihrab_adhan_started', { detail: { prayerKey } })
       );
-    }
-    if (this.preAdhanAudio && !this.preAdhanAudio.paused) {
-      this.preAdhanAudio.pause();
-      this.preAdhanAudio.currentTime = 0;
-    }
-    if (this.iqamaAudio && !this.iqamaAudio.paused) {
-      this.iqamaAudio.pause();
-      this.iqamaAudio.currentTime = 0;
-    }
-    if (this.salawatAudio && !this.salawatAudio.paused) {
-      this.salawatAudio.pause();
-      this.salawatAudio.currentTime = 0;
-    }
-    if (this.qiyamAudio && !this.qiyamAudio.paused) {
-      this.qiyamAudio.pause();
-      this.qiyamAudio.currentTime = 0;
-    }
-    if (this.asmaAudio && !this.asmaAudio.paused) {
-      this.asmaAudio.pause();
-      this.asmaAudio.currentTime = 0;
     }
 
     if (this.urlRetryTimeoutId !== null) {
@@ -1533,15 +1602,7 @@ class AdhanPlayerManager {
       window.clearTimeout(this.autoDuaTimeoutId);
       this.autoDuaTimeoutId = null;
     }
-    this.salawatPlayNonce++;
-    if (this.salawatTimeoutId !== null) {
-      window.clearTimeout(this.salawatTimeoutId);
-      this.salawatTimeoutId = null;
-    }
-    if (this.salawatAudio && !this.salawatAudio.paused) {
-      this.salawatAudio.pause();
-      this.salawatAudio.currentTime = 0;
-    }
+    this.stopOtherStreamsFor('dua');
     if (this.urlRetryTimeoutId !== null) {
       window.clearTimeout(this.urlRetryTimeoutId);
       this.urlRetryTimeoutId = null;
@@ -1577,6 +1638,7 @@ class AdhanPlayerManager {
       window.clearTimeout(this.urlRetryTimeoutId);
       this.urlRetryTimeoutId = null;
     }
+    this.stopOtherStreamsFor('adhkar');
     const resolvedPeriod: AdhkarPeriod = period === 'evening' ? 'evening' : 'morning';
     const validId = resolveValidAdhkarReciterForPeriod(reciterId, resolvedPeriod, true);
     const source = ADHKAR_SOURCES[validId] || ADHKAR_SOURCES.alafasy_adhkar;
@@ -1631,6 +1693,7 @@ class AdhanPlayerManager {
       window.clearTimeout(this.urlRetryTimeoutId);
       this.urlRetryTimeoutId = null;
     }
+    this.stopOtherStreamsFor('adhkar');
     const rotationIdx = this.shortDhikrRotationIndex++;
     const primaryChoice = resolveShortDhikrClip(dhikrId, preferredSheikhId, rotationIdx);
     const allChoices = SHORT_DHIKR_AUDIO_MAP[dhikrId] || [];
@@ -1641,10 +1704,6 @@ class AdhanPlayerManager {
     this.activeType = 'adhkar';
     this.fallbackDhikrText = fallbackText || null;
     this.lastError = null;
-
-    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
-      window.speechSynthesis.cancel();
-    }
 
     if (!primaryChoice && allChoices.length === 0) {
       if (fallbackText) {
@@ -1689,6 +1748,7 @@ class AdhanPlayerManager {
       return;
     }
 
+    const speechNonce = ++this.speechPlayNonce;
     try {
       window.speechSynthesis.cancel();
       const utterance = new SpeechSynthesisUtterance(text);
@@ -1706,16 +1766,19 @@ class AdhanPlayerManager {
       this.setState('playing', category);
 
       utterance.onend = () => {
+        if (speechNonce !== this.speechPlayNonce) return;
         this.setState('idle', 'none');
       };
 
       utterance.onerror = (e) => {
+        if (speechNonce !== this.speechPlayNonce) return;
         console.warn('Speech synthesis error:', e);
         this.setState('idle', 'none');
       };
 
       window.speechSynthesis.speak(utterance);
     } catch (err) {
+      if (speechNonce !== this.speechPlayNonce) return;
       console.warn('Speech synthesis exception:', err);
       this.setState('idle', 'none');
     }
@@ -1785,11 +1848,18 @@ class AdhanPlayerManager {
         this.salawatAudio.src &&
         !this.salawatAudio.src.startsWith('data:audio/wav')
     );
+    const hasActiveAuxElement = Boolean(
+      (this.asmaAudio && !this.asmaAudio.paused && this.asmaAudio.src && !this.asmaAudio.src.startsWith('data:audio/wav')) ||
+        (this.qiyamAudio && !this.qiyamAudio.paused && this.qiyamAudio.src && !this.qiyamAudio.src.startsWith('data:audio/wav')) ||
+        (this.preAdhanAudio && !this.preAdhanAudio.paused && this.preAdhanAudio.src && !this.preAdhanAudio.src.startsWith('data:audio/wav')) ||
+        (this.iqamaAudio && !this.iqamaAudio.paused && this.iqamaAudio.src && !this.iqamaAudio.src.startsWith('data:audio/wav'))
+    );
 
-    // Never interrupt an active Adhan, Dua, Adhkar, Qiyam, Iqama, or ongoing Salawat (e.g. Naqshabandi 6:49) on auto-trigger
+    // Never interrupt an active Adhan, Dua, Adhkar, Asma, Qiyam, Iqama, Pre-Adhan, or ongoing Salawat on auto-trigger
     if (
       isAuto &&
       (hasActiveSalawatElement ||
+        hasActiveAuxElement ||
         ((this.state === 'playing' || this.state === 'loading') &&
           (this.activeType === 'adhan' ||
             this.activeType === 'dua' ||
@@ -1797,7 +1867,8 @@ class AdhanPlayerManager {
             this.activeType === 'salawat' ||
             this.activeType === 'iqama' ||
             this.activeType === 'pre_adhan_reminder' ||
-            this.activeType === 'qiyam_verse')))
+            this.activeType === 'qiyam_verse' ||
+            this.activeType === 'asma_allah')))
     ) {
       return null;
     }
@@ -1805,18 +1876,13 @@ class AdhanPlayerManager {
       return null;
     }
 
+    this.stopOtherStreamsFor('salawat');
     const profile = this.selectSalawatVoice(voiceModeOrId);
     const nonce = ++this.salawatPlayNonce;
 
     if (this.salawatTimeoutId !== null) {
       window.clearTimeout(this.salawatTimeoutId);
       this.salawatTimeoutId = null;
-    }
-
-    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
-      if (window.speechSynthesis.speaking || window.speechSynthesis.pending) {
-        window.speechSynthesis.cancel();
-      }
     }
 
     if (!this.salawatAudio) {
@@ -1859,20 +1925,27 @@ class AdhanPlayerManager {
     }
 
     if (nonce !== this.salawatPlayNonce) return;
-    this.speakSalawatWithWebSpeech(profile, isAuto);
+    this.speakSalawatWithWebSpeech(profile, isAuto, nonce);
   }
 
-  private speakSalawatWithWebSpeech(profile: SalawatVoiceProfile, isAuto: boolean): void {
+  private speakSalawatWithWebSpeech(
+    profile: SalawatVoiceProfile,
+    isAuto: boolean,
+    salawatNonce: number = this.salawatPlayNonce
+  ): void {
     this.playSalawatChime(profile.chimeNotes);
 
     if (typeof window === 'undefined' || !('speechSynthesis' in window)) {
       if (!isAuto) {
         this.notifyError('تقنية النطق الصوتي غير متوفرة في المتصفح', true);
       }
-      this.setState('idle', 'none');
+      if (salawatNonce === this.salawatPlayNonce) {
+        this.setState('idle', 'none');
+      }
       return;
     }
 
+    const speechNonce = ++this.speechPlayNonce;
     try {
       const voices = window.speechSynthesis.getVoices();
       const arabicVoices = voices.filter(
@@ -1886,7 +1959,9 @@ class AdhanPlayerManager {
             false
           );
         }
-        this.setState('idle', 'none');
+        if (salawatNonce === this.salawatPlayNonce) {
+          this.setState('idle', 'none');
+        }
         return;
       }
 
@@ -1907,12 +1982,14 @@ class AdhanPlayerManager {
       this.setState('playing', 'salawat');
 
       utterance.onend = () => {
+        if (speechNonce !== this.speechPlayNonce || salawatNonce !== this.salawatPlayNonce) return;
         if (this.activeType === 'salawat') {
           this.setState('idle', 'none');
         }
       };
 
       utterance.onerror = () => {
+        if (speechNonce !== this.speechPlayNonce || salawatNonce !== this.salawatPlayNonce) return;
         if (this.activeType === 'salawat') {
           this.setState('idle', 'none');
         }
@@ -1920,6 +1997,7 @@ class AdhanPlayerManager {
 
       window.speechSynthesis.speak(utterance);
     } catch (err) {
+      if (speechNonce !== this.speechPlayNonce || salawatNonce !== this.salawatPlayNonce) return;
       console.warn('Salawat speech fallback error:', err);
       this.setState('idle', 'none');
     }
@@ -1966,7 +2044,7 @@ class AdhanPlayerManager {
 
     if (
       isAuto &&
-      this.state === 'playing' &&
+      (this.state === 'playing' || this.state === 'loading') &&
       (this.activeType === 'adhan' || this.activeType === 'dua' || this.activeType === 'iqama')
     ) {
       return null;
@@ -1992,28 +2070,8 @@ class AdhanPlayerManager {
   ): Promise<void> {
     if (!this.preAdhanAudio) return;
 
-    if (typeof window !== 'undefined') {
-      window.dispatchEvent(new CustomEvent('mihrab_stop_background_media', { detail: { reason: 'pre_adhan' } }));
-    }
-
     // Pause any overlapping lower-priority audio cleanly before playing prayer preparation alert
-    this.salawatPlayNonce++;
-    if (this.salawatTimeoutId !== null) {
-      window.clearTimeout(this.salawatTimeoutId);
-      this.salawatTimeoutId = null;
-    }
-    if (this.salawatAudio && !this.salawatAudio.paused) {
-      this.salawatAudio.pause();
-      this.salawatAudio.currentTime = 0;
-    }
-    if (this.qiyamAudio && !this.qiyamAudio.paused) {
-      this.qiyamAudio.pause();
-      this.qiyamAudio.currentTime = 0;
-    }
-    if (this.audio && !this.audio.paused && (this.activeType === 'adhkar' || this.activeType === 'salawat')) {
-      this.audio.pause();
-      this.audio.currentTime = 0;
-    }
+    this.stopOtherStreamsFor('pre_adhan_reminder');
 
     this.activeType = 'pre_adhan_reminder';
     this.setState('loading', 'pre_adhan_reminder');
@@ -2066,7 +2124,7 @@ class AdhanPlayerManager {
 
     if (
       isAuto &&
-      this.state === 'playing' &&
+      (this.state === 'playing' || this.state === 'loading') &&
       (this.activeType === 'adhan' || this.activeType === 'dua')
     ) {
       return null;
@@ -2093,26 +2151,7 @@ class AdhanPlayerManager {
   ): Promise<void> {
     if (!this.iqamaAudio) return;
 
-    if (typeof window !== 'undefined') {
-      window.dispatchEvent(new CustomEvent('mihrab_stop_background_media'));
-    }
-    if (this.audio && !this.audio.paused && this.activeType !== 'adhan' && this.activeType !== 'dua') {
-      this.audio.pause();
-      this.audio.currentTime = 0;
-    }
-    this.salawatPlayNonce++;
-    if (this.salawatTimeoutId !== null) {
-      window.clearTimeout(this.salawatTimeoutId);
-      this.salawatTimeoutId = null;
-    }
-    if (this.salawatAudio && !this.salawatAudio.paused) {
-      this.salawatAudio.pause();
-      this.salawatAudio.currentTime = 0;
-    }
-    if (this.preAdhanAudio && !this.preAdhanAudio.paused) {
-      this.preAdhanAudio.pause();
-      this.preAdhanAudio.currentTime = 0;
-    }
+    this.stopOtherStreamsFor('iqama');
 
     this.activeType = 'iqama';
     this.setState('loading', 'iqama');
@@ -2370,6 +2409,7 @@ class AdhanPlayerManager {
       return;
     }
 
+    const speechNonce = ++this.speechPlayNonce;
     try {
       window.speechSynthesis.cancel();
       const duaText =
@@ -2389,6 +2429,7 @@ class AdhanPlayerManager {
       this.setState('playing', 'dua');
 
       utterance.onend = () => {
+        if (speechNonce !== this.speechPlayNonce) return;
         this.setState('idle', 'none');
         this.listeners.forEach((l) => l.onDuaEnded?.());
         if (typeof window !== 'undefined') {
@@ -2401,6 +2442,7 @@ class AdhanPlayerManager {
       };
 
       utterance.onerror = (e) => {
+        if (speechNonce !== this.speechPlayNonce) return;
         console.warn('Speech synthesis error:', e);
         this.setState('idle', 'none');
         this.listeners.forEach((l) => l.onDuaEnded?.());
@@ -2415,6 +2457,7 @@ class AdhanPlayerManager {
 
       window.speechSynthesis.speak(utterance);
     } catch (err) {
+      if (speechNonce !== this.speechPlayNonce) return;
       console.warn('Speech synthesis exception:', err);
       this.setState('idle', 'none');
       this.listeners.forEach((l) => l.onDuaEnded?.());
@@ -2430,12 +2473,10 @@ class AdhanPlayerManager {
 
   // Skip directly from Adhan to Dua
   public skipToDua(duaId: string = 'shaarawy'): void {
+    this.stopAdhanSynth();
     if (this.audio) {
       this.audio.pause();
       this.audio.currentTime = 0;
-    }
-    if (this.audioCtx && this.audioCtx.state === 'running') {
-      this.audioCtx.suspend();
     }
     this.playDua(duaId);
   }
@@ -2462,6 +2503,7 @@ class AdhanPlayerManager {
       this.asmaAudio.muted = this.isMutedState;
     }
     if (typeof window !== 'undefined' && 'speechSynthesis' in window && this.isMutedState) {
+      this.speechPlayNonce++;
       window.speechSynthesis.cancel();
     }
     return this.isMutedState;
@@ -2473,6 +2515,8 @@ class AdhanPlayerManager {
 
   private fallbackToSynthesizer() {
     try {
+      this.stopAdhanSynth();
+      const synthNonce = this.audioPlayNonce;
       const AudioContextClass =
         window.AudioContext ||
         (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
@@ -2520,11 +2564,15 @@ class AdhanPlayerManager {
         gain.connect(ctx.destination);
         osc.start(t);
         osc.stop(t + item.duration);
+        this.synthOscillators.push(osc);
         t += item.duration + 0.1;
       });
 
       const totalDuration = (t - now) * 1000;
-      setTimeout(() => {
+      this.synthTimeoutId = window.setTimeout(() => {
+        this.synthTimeoutId = null;
+        this.synthOscillators = [];
+        if (synthNonce !== this.audioPlayNonce) return;
         const finishedType = this.activeType;
         const finishedPrayerKey = this.currentPrayerKey;
         this.setState('idle', 'none');
@@ -2542,6 +2590,12 @@ class AdhanPlayerManager {
                 void this.playDua(this.duaReciter);
               }
             }, 1000);
+          } else if (!shouldAutoPlayDua && this.activeType !== 'dua' && typeof window !== 'undefined') {
+            window.dispatchEvent(
+              new CustomEvent('mihrab_adhan_session_finished', {
+                detail: { prayerKey: finishedPrayerKey, stage: 'adhan' },
+              })
+            );
           }
         }
       }, totalDuration);
@@ -2630,6 +2684,7 @@ class AdhanPlayerManager {
       typeof window !== 'undefined' &&
       'speechSynthesis' in window
     ) {
+      const speechNonce = ++this.speechPlayNonce;
       try {
         window.speechSynthesis.cancel();
         const cleanVerseText = this.qiyamFallbackText.replace(/[﴿﴾۝۩]/g, '').trim();
@@ -2647,13 +2702,13 @@ class AdhanPlayerManager {
         }
         this.setState('playing', 'qiyam_verse');
         utterance.onend = () => {
-          if (nonce === this.qiyamPlayNonce) {
+          if (nonce === this.qiyamPlayNonce && speechNonce === this.speechPlayNonce) {
             this.setState('idle', 'none');
             this.qiyamOnEndedCallback?.();
           }
         };
         utterance.onerror = () => {
-          if (nonce === this.qiyamPlayNonce) {
+          if (nonce === this.qiyamPlayNonce && speechNonce === this.speechPlayNonce) {
             this.setState('idle', 'none');
           }
         };
@@ -2681,6 +2736,9 @@ class AdhanPlayerManager {
     if (normalizedSets.length === 0) return 'error';
 
     this.stop();
+    window.dispatchEvent(
+      new CustomEvent('mihrab_stop_background_media', { detail: { source: 'qiyam_verse' } })
+    );
     if (!this.qiyamAudio) {
       this.initQiyamAudioElement();
     }
@@ -2899,7 +2957,11 @@ class AdhanPlayerManager {
       (this.activeType === 'adhan' ||
         this.activeType === 'dua' ||
         this.activeType === 'iqama' ||
-        this.activeType === 'pre_adhan_reminder')
+        this.activeType === 'pre_adhan_reminder' ||
+        this.activeType === 'salawat' ||
+        this.activeType === 'adhkar' ||
+        this.activeType === 'qiyam_verse' ||
+        this.activeType === 'asma_allah')
     ) {
       return { status: 'blocked', profile };
     }
@@ -2908,6 +2970,11 @@ class AdhanPlayerManager {
 
     if (available.length === 0 || !profile || !Array.isArray(profile.urls) || profile.urls.length === 0) {
       this.stop();
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(
+          new CustomEvent('mihrab_stop_background_media', { detail: { source: 'asma_allah' } })
+        );
+      }
       const tonePlayed = this.playAsmaFallbackTone(vol);
       this.setState('idle', 'none');
       this.notifyError('لا يتوفر مصدر صوتي مرتبط؛ تم تشغيل نغمة Web Audio كبديل أخير', false, 'asma_allah');
@@ -2915,6 +2982,11 @@ class AdhanPlayerManager {
     }
 
     this.stop();
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(
+        new CustomEvent('mihrab_stop_background_media', { detail: { source: 'asma_allah' } })
+      );
+    }
     if (!this.asmaAudio) {
       this.initAsmaAudioElement();
     }
@@ -3152,6 +3224,8 @@ class AdhanPlayerManager {
 
   public stop(): void {
     this.audioPlayNonce++;
+    this.speechPlayNonce++;
+    this.stopAdhanSynth();
     this.lastFailedAttemptKey = null;
     this.salawatPlayNonce++;
     this.preAdhanPlayNonce++;
@@ -3199,9 +3273,6 @@ class AdhanPlayerManager {
     if (this.asmaAudio) {
       this.asmaAudio.pause();
       this.asmaAudio.currentTime = 0;
-    }
-    if (this.audioCtx && this.audioCtx.state === 'running') {
-      this.audioCtx.suspend();
     }
     this.setState('idle', 'none');
     this.notifyProgress(0, 0, 0);

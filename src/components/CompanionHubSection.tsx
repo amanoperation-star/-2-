@@ -271,7 +271,11 @@ export const CompanionHubSection: React.FC<CompanionHubSectionProps> = ({
   };
 
   useEffect(() => {
-    const onStopMedia = () => stopRuqyahPlayback();
+    const onStopMedia = (evt: Event) => {
+      const detail = (evt as CustomEvent<{ source?: string }>)?.detail;
+      if (detail?.source === 'ruqyah') return;
+      stopRuqyahPlayback();
+    };
     window.addEventListener('mihrab_stop_background_media', onStopMedia);
     return () => {
       window.removeEventListener('mihrab_stop_background_media', onStopMedia);
@@ -396,6 +400,9 @@ export const CompanionHubSection: React.FC<CompanionHubSectionProps> = ({
 
     adhanPlayer.stop();
     stopRuqyahPlayback();
+    window.dispatchEvent(
+      new CustomEvent('mihrab_stop_background_media', { detail: { source: 'ruqyah' } })
+    );
     const sessionId = ++playbackSessionRef.current;
     const reciter = RUQYAH_RECITERS.find((r) => r.id === selectedReciterId) || RUQYAH_RECITERS[0];
 
@@ -415,6 +422,9 @@ export const CompanionHubSection: React.FC<CompanionHubSectionProps> = ({
 
     adhanPlayer.stop();
     stopRuqyahPlayback();
+    window.dispatchEvent(
+      new CustomEvent('mihrab_stop_background_media', { detail: { source: 'ruqyah' } })
+    );
     const sessionId = ++playbackSessionRef.current;
     const reciter = RUQYAH_RECITERS.find((r) => r.id === selectedReciterId) || RUQYAH_RECITERS[0];
     const quranItems = RUQYAH_ITEMS.filter((it) => it.category === 'quran');
