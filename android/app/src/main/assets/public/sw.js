@@ -79,7 +79,7 @@ define(['./workbox-cca9a3a2'], (function (workbox) { 'use strict';
    */
   workbox.precacheAndRoute([{
     "url": "sw-notifications.js",
-    "revision": "d2a881de4ed574b9b75551d475c61e53"
+    "revision": "ccf87de93d49384fa70fea41a1e7650f"
   }, {
     "url": "pwa-maskable-512x512.png",
     "revision": "981d7524b4aeb47def9ef86754544721"
@@ -91,7 +91,7 @@ define(['./workbox-cca9a3a2'], (function (workbox) { 'use strict';
     "revision": "598afaad2a9c0f5b0c6bd280e1968260"
   }, {
     "url": "index.html",
-    "revision": "b85a29e4b2f5d4dd5daee08674b0b972"
+    "revision": "9e4939f0934545fd0509e15ef199d925"
   }, {
     "url": "icon.svg",
     "revision": "4cb60646ece6d5d2b4a1c1116bd0c748"
@@ -102,16 +102,16 @@ define(['./workbox-cca9a3a2'], (function (workbox) { 'use strict';
     "url": "assets/workbox-window.prod.es5-Bd17z0YL.js",
     "revision": null
   }, {
-    "url": "assets/web-D6irqu2n.js",
+    "url": "assets/web-CnAbPHeQ.js",
     "revision": null
   }, {
-    "url": "assets/web-BV2BccYa.js",
+    "url": "assets/web-B4VlEL33.js",
     "revision": null
   }, {
-    "url": "assets/index-cvSr3ByV.js",
+    "url": "assets/index-D819AId-.js",
     "revision": null
   }, {
-    "url": "assets/index-Dzzhcm_r.css",
+    "url": "assets/index-Cv3mo4Du.css",
     "revision": null
   }, {
     "url": "assets/aistudio/index_b284f89d.html",
@@ -169,7 +169,7 @@ define(['./workbox-cca9a3a2'], (function (workbox) { 'use strict';
     "revision": "981d7524b4aeb47def9ef86754544721"
   }, {
     "url": "sw-notifications.js",
-    "revision": "d2a881de4ed574b9b75551d475c61e53"
+    "revision": "ccf87de93d49384fa70fea41a1e7650f"
   }, {
     "url": "manifest.json",
     "revision": "235e40541a0bb0a085ff056b9314c901"
@@ -185,7 +185,7 @@ define(['./workbox-cca9a3a2'], (function (workbox) { 'use strict';
       statuses: [0, 200, 206]
     })]
   }), 'GET');
-  workbox.registerRoute(/^https:\/\/(everyayah\.com|archive\.org|dn\d+\.ca\.archive\.org|www\.hisnmuslim\.com|ar\.assabile\.com|media\.assabile\.com|server\d+\.mp3quran\.net|www\.islamcan\.com)\/.*/i, new workbox.CacheFirst({
+  workbox.registerRoute(/^https:\/\/(everyayah\.com|cdn\.islamic\.network|archive\.org|dn\d+\.ca\.archive\.org|www\.hisnmuslim\.com|ar\.assabile\.com|media\.assabile\.com|server\d+\.mp3quran\.net|www\.islamcan\.com)\/.*/i, new workbox.CacheFirst({
     "cacheName": "almawaqeet-offline-audio-v1",
     plugins: [new workbox.RangeRequestsPlugin(), new workbox.ExpirationPlugin({
       maxEntries: 200,

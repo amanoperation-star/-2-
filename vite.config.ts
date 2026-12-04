@@ -100,7 +100,7 @@ export default defineConfig(() => {
             },
             {
               urlPattern:
-                /^https:\/\/(everyayah\.com|archive\.org|dn\d+\.ca\.archive\.org|www\.hisnmuslim\.com|ar\.assabile\.com|media\.assabile\.com|server\d+\.mp3quran\.net|www\.islamcan\.com)\/.*/i,
+                /^https:\/\/(everyayah\.com|cdn\.islamic\.network|archive\.org|dn\d+\.ca\.archive\.org|www\.hisnmuslim\.com|ar\.assabile\.com|media\.assabile\.com|server\d+\.mp3quran\.net|www\.islamcan\.com)\/.*/i,
               handler: 'CacheFirst',
               options: {
                 cacheName: 'almawaqeet-offline-audio-v1',

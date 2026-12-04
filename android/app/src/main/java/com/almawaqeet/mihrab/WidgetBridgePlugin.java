@@ -708,6 +708,13 @@ public class WidgetBridgePlugin extends Plugin {
     public void getNativeAdhanPlaybackState(PluginCall call) {
         JSObject res = new JSObject();
         res.put("active", MihrabAudioService.isAdhanServiceActive());
+        res.put("salawatActive", MihrabAudioService.isSalawatPlaying());
+        res.put(
+            "auxAudioBusy",
+            MihrabAudioService.isPrayerAlertAudioActive()
+                || MihrabAudioService.isAsmaServiceActive()
+                || MihrabAudioService.isLastThirdPlaying()
+        );
         res.put("stage", MihrabAudioService.getAdhanStage());
         res.put("prayerKey", MihrabAudioService.getAdhanPrayerKey());
         res.put("prayerNameAr", MihrabAudioService.getAdhanPrayerNameAr());

@@ -571,8 +571,12 @@ public class BackgroundAlarmReceiver extends BroadcastReceiver {
             return;
         }
 
-        // Prevent overlap if inside 5-minute pre-Adhan guard window, active Adhan/Dua, Asma, Last Third, or Pre-Adhan/Iqama audio
+        // Prevent overlap if inside 5-minute pre-Adhan guard window, active Adhan/Dua, Asma, Last Third, Salawat, or Pre-Adhan/Iqama audio
         if (!isTest) {
+            if (MihrabAudioService.isSalawatPlaying()) {
+                BackgroundReminderScheduler.scheduleNextSalawatNoAdvance(context);
+                return;
+            }
             boolean adhanOrPrayerAudioBusy =
                 MihrabAudioService.isAdhanServiceActive()
                     || MihrabAudioService.isPrayerAlertAudioActive()
@@ -611,6 +615,8 @@ public class BackgroundAlarmReceiver extends BroadcastReceiver {
             BackgroundReminderScheduler.setSalawatDeferredPending(context, false);
             BackgroundReminderScheduler.recordSalawatFired(context, nowMs);
         }
+
+        MainActivity.dispatchNativeSalawatStartedEvent();
 
         SalawatPreset preset = resolveSalawatPreset(context, voiceMode);
         Intent serviceIntent = new Intent(context, MihrabAudioService.class);

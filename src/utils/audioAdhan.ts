@@ -1083,6 +1083,7 @@ class AdhanPlayerManager {
   private speechPlayNonce: number = 0;
   private synthTimeoutId: number | null = null;
   private synthOscillators: OscillatorNode[] = [];
+  private salawatChimeOscillators: OscillatorNode[] = [];
   private lastFailedAttemptKey: string | null = null;
   private urlRetryTimeoutId: number | null = null;
   private skipNextAutoCache: boolean = false;
@@ -1123,19 +1124,22 @@ class AdhanPlayerManager {
     this.iqamaAudio.preload = 'auto';
 
     this.iqamaAudio.addEventListener('play', () => {
+      if (!this.iqamaAudio?.src || this.iqamaAudio.src.startsWith('data:audio/wav')) return;
       if (this.activeType === 'iqama') {
         this.setState('playing', 'iqama');
       }
     });
 
     this.iqamaAudio.addEventListener('ended', () => {
-      if (this.activeType === 'iqama') {
+      if (!this.iqamaAudio?.src || this.iqamaAudio.src.startsWith('data:audio/wav')) return;
+      if (this.activeType === 'iqama' && this.state === 'playing') {
         this.setState('idle', 'none');
       }
     });
 
     this.iqamaAudio.addEventListener('error', () => {
-      if (this.activeType === 'iqama') {
+      if (!this.iqamaAudio?.src || this.iqamaAudio.src.startsWith('data:audio/wav')) return;
+      if (this.activeType === 'iqama' && this.state === 'playing') {
         this.setState('idle', 'none');
       }
     });
@@ -1150,19 +1154,22 @@ class AdhanPlayerManager {
     this.preAdhanAudio.preload = 'auto';
 
     this.preAdhanAudio.addEventListener('play', () => {
+      if (!this.preAdhanAudio?.src || this.preAdhanAudio.src.startsWith('data:audio/wav')) return;
       if (this.activeType === 'pre_adhan_reminder') {
         this.setState('playing', 'pre_adhan_reminder');
       }
     });
 
     this.preAdhanAudio.addEventListener('ended', () => {
-      if (this.activeType === 'pre_adhan_reminder') {
+      if (!this.preAdhanAudio?.src || this.preAdhanAudio.src.startsWith('data:audio/wav')) return;
+      if (this.activeType === 'pre_adhan_reminder' && this.state === 'playing') {
         this.setState('idle', 'none');
       }
     });
 
     this.preAdhanAudio.addEventListener('error', () => {
-      if (this.activeType === 'pre_adhan_reminder') {
+      if (!this.preAdhanAudio?.src || this.preAdhanAudio.src.startsWith('data:audio/wav')) return;
+      if (this.activeType === 'pre_adhan_reminder' && this.state === 'playing') {
         this.setState('idle', 'none');
       }
     });
@@ -1177,19 +1184,22 @@ class AdhanPlayerManager {
     this.salawatAudio.preload = 'auto';
 
     this.salawatAudio.addEventListener('play', () => {
+      if (!this.salawatAudio?.src || this.salawatAudio.src.startsWith('data:audio/wav')) return;
       if (this.activeType === 'salawat') {
         this.setState('playing', 'salawat');
       }
     });
 
     this.salawatAudio.addEventListener('ended', () => {
-      if (this.activeType === 'salawat') {
+      if (!this.salawatAudio?.src || this.salawatAudio.src.startsWith('data:audio/wav')) return;
+      if (this.activeType === 'salawat' && this.state === 'playing') {
         this.setState('idle', 'none');
       }
     });
 
     this.salawatAudio.addEventListener('error', () => {
-      if (this.activeType === 'salawat') {
+      if (!this.salawatAudio?.src || this.salawatAudio.src.startsWith('data:audio/wav')) return;
+      if (this.activeType === 'salawat' && this.state === 'playing') {
         this.setState('idle', 'none');
       }
     });
@@ -1358,21 +1368,35 @@ class AdhanPlayerManager {
         this.asmaAudio,
       ];
 
-      for (const el of elementsToPrime) {
-        if (!el) continue;
-        // Skip priming elements currently loading or playing real audio
-        const isMainBusy =
+      const isElementBusy = (el: HTMLAudioElement): boolean => {
+        if (!el.paused && el.src && !el.src.startsWith('data:audio/wav')) {
+          return true;
+        }
+        const activeOrLoading = this.state === 'loading' || this.state === 'playing';
+        if (!activeOrLoading) return false;
+        if (
           el === this.audio &&
-          (this.state === 'loading' || this.state === 'playing') &&
-          (this.activeType === 'adhan' || this.activeType === 'dua' || this.activeType === 'adhkar');
-        if (isMainBusy || (!el.paused && el.src && !el.src.startsWith('data:audio/wav'))) continue;
+          (this.activeType === 'adhan' || this.activeType === 'dua' || this.activeType === 'adhkar')
+        ) {
+          return true;
+        }
+        if (el === this.salawatAudio && this.activeType === 'salawat') return true;
+        if (el === this.preAdhanAudio && this.activeType === 'pre_adhan_reminder') return true;
+        if (el === this.iqamaAudio && this.activeType === 'iqama') return true;
+        if (el === this.qiyamAudio && this.activeType === 'qiyam_verse') return true;
+        if (el === this.asmaAudio && this.activeType === 'asma_allah') return true;
+        return false;
+      };
+
+      for (const el of elementsToPrime) {
+        if (!el || isElementBusy(el)) continue;
         try {
           el.src = silentWav;
           el.load();
           const playPromise = el.play();
           if (playPromise !== undefined) {
             await playPromise;
-            if (!isMainBusy && el.src.startsWith('data:audio/wav')) {
+            if (!isElementBusy(el) && el.src.startsWith('data:audio/wav')) {
               el.pause();
               el.currentTime = 0;
             }
@@ -1480,8 +1504,27 @@ class AdhanPlayerManager {
     }
   }
 
+  private stopSalawatChime(): void {
+    if (this.salawatChimeOscillators.length > 0) {
+      for (const osc of this.salawatChimeOscillators) {
+        try {
+          osc.stop();
+        } catch {
+          // ignore already stopped oscillator
+        }
+        try {
+          osc.disconnect();
+        } catch {
+          // ignore disconnect errors
+        }
+      }
+      this.salawatChimeOscillators = [];
+    }
+  }
+
   private stopOtherStreamsFor(source: ActiveAudioType): void {
     this.stopAdhanSynth();
+    this.stopSalawatChime();
     this.speechPlayNonce++;
     if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
       if (window.speechSynthesis.speaking || window.speechSynthesis.pending) {
@@ -1787,6 +1830,7 @@ class AdhanPlayerManager {
   // Soft 2-note spiritual chime tailored per Sheikh voice before Salawat
   private playSalawatChime(notes: [number, number]): void {
     try {
+      this.stopSalawatChime();
       if (this.isMutedState) return;
       const AudioContextClass =
         window.AudioContext ||
@@ -1816,6 +1860,7 @@ class AdhanPlayerManager {
 
         osc.start(now + idx * 0.22);
         osc.stop(now + idx * 0.22 + 0.65);
+        this.salawatChimeOscillators.push(osc);
       });
     } catch {
       // Ignore Web Audio failures gracefully
@@ -1887,7 +1932,14 @@ class AdhanPlayerManager {
 
     if (!this.salawatAudio) {
       this.initSalawatAudioElement();
+    } else {
+      // Immediately halt any previously playing Salawat Sheikh before async URL resolution
+      this.salawatAudio.pause();
+      this.salawatAudio.currentTime = 0;
     }
+
+    this.activeType = 'salawat';
+    this.setState('loading', 'salawat');
 
     void this.loadAndPlaySalawatAudio(profile, nonce, isAuto);
     return profile;
@@ -1898,7 +1950,7 @@ class AdhanPlayerManager {
     nonce: number,
     isAuto: boolean
   ): Promise<void> {
-    if (!this.salawatAudio) return;
+    if (!this.salawatAudio || nonce !== this.salawatPlayNonce) return;
 
     this.activeType = 'salawat';
     this.setState('loading', 'salawat');
@@ -1908,18 +1960,30 @@ class AdhanPlayerManager {
       try {
         const resolvedUrl = await resolvePlayableAudioUrl(url);
         if (nonce !== this.salawatPlayNonce || !this.salawatAudio) return;
+        if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+          window.speechSynthesis.cancel();
+        }
         this.salawatAudio.pause();
         this.salawatAudio.currentTime = 0;
         this.salawatAudio.src = resolvedUrl;
         this.salawatAudio.muted = this.isMutedState;
         this.salawatAudio.volume = this.isMutedState ? 0 : 1.0;
         await this.salawatAudio.play();
-        if (nonce === this.salawatPlayNonce) {
-          this.setState('playing', 'salawat');
-          this.isUnlocked = true;
+        if (nonce !== this.salawatPlayNonce) {
+          this.salawatAudio.pause();
+          this.salawatAudio.currentTime = 0;
+          return;
         }
+        this.setState('playing', 'salawat');
+        this.isUnlocked = true;
         return;
       } catch (err) {
+        if (nonce !== this.salawatPlayNonce) return;
+        const errName = err instanceof Error ? err.name : '';
+        if (errName === 'NotAllowedError' && isAuto) {
+          this.setState('idle', 'none');
+          return;
+        }
         console.warn(`Failed playing Salawat MP3 [${url}]:`, err);
       }
     }
@@ -1933,6 +1997,7 @@ class AdhanPlayerManager {
     isAuto: boolean,
     salawatNonce: number = this.salawatPlayNonce
   ): void {
+    if (salawatNonce !== this.salawatPlayNonce) return;
     this.playSalawatChime(profile.chimeNotes);
 
     if (typeof window === 'undefined' || !('speechSynthesis' in window)) {
@@ -1964,6 +2029,9 @@ class AdhanPlayerManager {
         }
         return;
       }
+
+      if (salawatNonce !== this.salawatPlayNonce || speechNonce !== this.speechPlayNonce) return;
+      window.speechSynthesis.cancel();
 
       const utterance = new SpeechSynthesisUtterance(profile.formulaAr);
       utterance.lang = 'ar-SA';
@@ -3158,6 +3226,7 @@ class AdhanPlayerManager {
 
   public stopSalawat(): void {
     this.salawatPlayNonce++;
+    this.stopSalawatChime();
     if (this.salawatTimeoutId !== null) {
       window.clearTimeout(this.salawatTimeoutId);
       this.salawatTimeoutId = null;
@@ -3167,6 +3236,7 @@ class AdhanPlayerManager {
       this.salawatAudio.currentTime = 0;
     }
     if (this.activeType === 'salawat') {
+      this.speechPlayNonce++;
       if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
         window.speechSynthesis.cancel();
       }
@@ -3226,6 +3296,7 @@ class AdhanPlayerManager {
     this.audioPlayNonce++;
     this.speechPlayNonce++;
     this.stopAdhanSynth();
+    this.stopSalawatChime();
     this.lastFailedAttemptKey = null;
     this.salawatPlayNonce++;
     this.preAdhanPlayNonce++;

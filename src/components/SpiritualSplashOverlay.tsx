@@ -1,99 +1,51 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { StartupReciterMode } from '../types';
+import {
+  buildStartupAyahAudioUrls,
+  prewarmNextStartupAyahInBackground,
+  resolveStartupAyahPlayableUrls,
+  selectNextSplashAyah,
+  selectStartupReciter,
+  SplashAyah,
+  STARTUP_RECITERS,
+  STARTUP_SPLASH_AYAHS,
+  StartupReciterProfile,
+} from '../utils/startupRecitersData';
 
-interface SplashAyah {
-  globalNumber: number;
-  surahNameAr: string;
-  ayahNumberAr: string;
-  textAr: string;
-}
-
-const SPLASH_AYAH_STORAGE_KEY = 'mihrab_splash_ayah_idx_v1';
 const FALLBACK_DURATION_MS = 7500;
 const STALLED_AUDIO_TIMEOUT_MS = 22000;
 
-const SPLASH_AYAHS: SplashAyah[] = [
-  {
-    globalNumber: 159,
-    surahNameAr: 'البقرة',
-    ayahNumberAr: '١٥٢',
-    textAr: 'فَاذْكُرُونِي أَذْكُرْكُمْ وَاشْكُرُوا لِي وَلَا تَكْفُرُونِ',
-  },
-  {
-    globalNumber: 1735,
-    surahNameAr: 'الرعد',
-    ayahNumberAr: '٢٨',
-    textAr: 'الَّذِينَ آمَنُوا وَتَطْمَئِنُّ قُلُوبُهُم بِذِكْرِ اللَّهِ ۗ أَلَا بِذِكْرِ اللَّهِ تَطْمَئِنُّ الْقُلُوبُ',
-  },
-  {
-    globalNumber: 2150,
-    surahNameAr: 'الكهف',
-    ayahNumberAr: '١٠',
-    textAr: 'إِذْ أَوَى الْفِتْيَةُ إِلَى الْكَهْفِ فَقَالُوا رَبَّنَا آتِنَا مِن لَّدُنكَ رَحْمَةً وَهَيِّئْ لَنَا مِنْ أَمْرِنَا رَشَدًا',
-  },
-  {
-    globalNumber: 301,
-    surahNameAr: 'آل عمران',
-    ayahNumberAr: '٨',
-    textAr: 'رَبَّنَا لَا تُزِغْ قُلُوبَنَا بَعْدَ إِذْ هَدَيْتَنَا وَهَبْ لَنَا مِن لَّدُنكَ رَحْمَةً ۚ إِنَّكَ أَنتَ الْوَهَّابُ',
-  },
-  {
-    globalNumber: 193,
-    surahNameAr: 'البقرة',
-    ayahNumberAr: '١٨٦',
-    textAr: 'وَإِذَا سَأَلَكَ عِبَادِي عَنِّي فَإِنِّي قَرِيبٌ ۖ أُجِيبُ دَعْوَةَ الدَّاعِ إِذَا دَعَانِ ۖ فَلْيَسْتَجِيبُوا لِي وَلْيُؤْمِنُوا بِي لَعَلَّهُمْ يَرْشُدُونَ',
-  },
-  {
-    globalNumber: 2929,
-    surahNameAr: 'الفرقان',
-    ayahNumberAr: '٧٤',
-    textAr: 'وَالَّذِينَ يَقُولُونَ رَبَّنَا هَبْ لَنَا مِنْ أَزْوَاجِنَا وَذُرِّيَّاتِنَا قُرَّةَ أَعْيُنٍ وَاجْعَلْنَا لِلْمُتَّقِينَ إِمَامًا',
-  },
-  {
-    globalNumber: 6095,
-    surahNameAr: 'الشرح',
-    ayahNumberAr: '٥',
-    textAr: 'فَإِنَّ مَعَ الْعُسْرِ يُسْرًا',
-  },
-];
-
-function selectNextSplashAyah(): SplashAyah {
-  if (typeof window === 'undefined') {
-    return SPLASH_AYAHS[0];
-  }
-  try {
-    const raw = localStorage.getItem(SPLASH_AYAH_STORAGE_KEY);
-    const prevIdx = raw !== null ? Number(raw) : -1;
-    const nextIdx =
-      Number.isInteger(prevIdx) && prevIdx >= 0
-        ? (prevIdx + 1) % SPLASH_AYAHS.length
-        : 0;
-    localStorage.setItem(SPLASH_AYAH_STORAGE_KEY, String(nextIdx));
-    return SPLASH_AYAHS[nextIdx] || SPLASH_AYAHS[0];
-  } catch {
-    return SPLASH_AYAHS[0];
-  }
-}
-
 interface SpiritualSplashOverlayProps {
   isOpen: boolean;
+  startupReciterMode?: StartupReciterMode;
   onEnterCommute: () => void;
   onEnterHome: () => void;
 }
 
 export const SpiritualSplashOverlay: React.FC<SpiritualSplashOverlayProps> = ({
   isOpen,
+  startupReciterMode = 'rotate',
   onEnterCommute,
   onEnterHome,
 }) => {
-  const [ayah] = useState<SplashAyah>(() => selectNextSplashAyah());
+  const [selection, setSelection] = useState<{
+    ayah: SplashAyah;
+    reciter: StartupReciterProfile;
+  }>(() => ({
+    ayah: STARTUP_SPLASH_AYAHS[0],
+    reciter: STARTUP_RECITERS[0],
+  }));
   const [phase, setPhase] = useState<'reciting' | 'choices'>('reciting');
   const [progress, setProgress] = useState<number>(0);
 
   const audioRef = useRef<HTMLAudioElement | null>(null);
+  const resolvedUrlsRef = useRef<string[]>([]);
+  const urlAttemptIdxRef = useRef<number>(0);
   const liveAudioActiveRef = useRef<boolean>(false);
   const completedRef = useRef<boolean>(false);
   const fallbackTimerRef = useRef<number | null>(null);
   const safetyTimerRef = useRef<number | null>(null);
+  const sessionTokenRef = useRef<number>(0);
 
   const stopAudio = useCallback(() => {
     const audio = audioRef.current;
@@ -133,21 +85,32 @@ export const SpiritualSplashOverlay: React.FC<SpiritualSplashOverlayProps> = ({
 
   useEffect(() => {
     if (!isOpen) {
+      sessionTokenRef.current += 1;
       clearTimers();
       stopAudio();
       return;
     }
 
+    const token = ++sessionTokenRef.current;
+    const { ayah: nextAyah, index: nextAyahIdx } = selectNextSplashAyah();
+    const { reciter: nextReciter, index: nextReciterIdx } =
+      selectStartupReciter(startupReciterMode);
+
+    setSelection({ ayah: nextAyah, reciter: nextReciter });
+    resolvedUrlsRef.current = buildStartupAyahAudioUrls(nextReciter, nextAyah);
+    urlAttemptIdxRef.current = 0;
     completedRef.current = false;
     liveAudioActiveRef.current = false;
     setPhase('reciting');
     setProgress(0);
 
+    prewarmNextStartupAyahInBackground(startupReciterMode, nextAyahIdx, nextReciterIdx);
+
     const startedAt = Date.now();
     const audio = audioRef.current;
 
     const tryAutoplay = () => {
-      if (!audio || completedRef.current) return;
+      if (!audio || completedRef.current || token !== sessionTokenRef.current) return;
       const playPromise = audio.play();
       if (playPromise && typeof playPromise.catch === 'function') {
         playPromise.catch(() => {
@@ -156,11 +119,23 @@ export const SpiritualSplashOverlay: React.FC<SpiritualSplashOverlayProps> = ({
       }
     };
 
-    tryAutoplay();
+    const loadAndStartAudio = async () => {
+      const urls = await resolveStartupAyahPlayableUrls(nextReciter, nextAyah);
+      if (completedRef.current || token !== sessionTokenRef.current || !audio) return;
+      resolvedUrlsRef.current = urls;
+      urlAttemptIdxRef.current = 0;
+      if (urls[0]) {
+        audio.src = urls[0];
+        audio.load();
+        tryAutoplay();
+      }
+    };
+
+    void loadAndStartAudio();
 
     // Smooth fallback progress timer if audio hasn't started or is blocked
     fallbackTimerRef.current = window.setInterval(() => {
-      if (completedRef.current) return;
+      if (completedRef.current || token !== sessionTokenRef.current) return;
       if (liveAudioActiveRef.current) return;
       const elapsed = Date.now() - startedAt;
       const pct = Math.min(100, (elapsed / FALLBACK_DURATION_MS) * 100);
@@ -177,26 +152,35 @@ export const SpiritualSplashOverlay: React.FC<SpiritualSplashOverlayProps> = ({
 
     // Silent one-time gesture recovery if browser blocked initial autoplay before user tapped
     const handleSilentGesture = (event: Event) => {
-      if (completedRef.current || liveAudioActiveRef.current) return;
+      if (completedRef.current || liveAudioActiveRef.current || token !== sessionTokenRef.current) {
+        return;
+      }
       const target = event.target as HTMLElement | null;
       if (target?.closest('[data-splash-skip="true"]')) return;
       tryAutoplay();
     };
 
+    const handleStopBackgroundMedia = () => {
+      stopAudio();
+    };
+
     window.addEventListener('pointerdown', handleSilentGesture, { passive: true });
     window.addEventListener('keydown', handleSilentGesture, { passive: true });
+    window.addEventListener('mihrab_stop_background_media', handleStopBackgroundMedia);
 
     return () => {
+      sessionTokenRef.current += 1;
       clearTimers();
       stopAudio();
       window.removeEventListener('pointerdown', handleSilentGesture);
       window.removeEventListener('keydown', handleSilentGesture);
+      window.removeEventListener('mihrab_stop_background_media', handleStopBackgroundMedia);
     };
-  }, [isOpen, clearTimers, stopAudio, revealChoices]);
+  }, [isOpen, startupReciterMode, clearTimers, stopAudio, revealChoices]);
 
   if (!isOpen) return null;
 
-  const audioUrl = `https://cdn.islamic.network/quran/audio/128/ar.alafasy/${ayah.globalNumber}.mp3`;
+  const { ayah, reciter } = selection;
 
   return (
     <div
@@ -210,7 +194,6 @@ export const SpiritualSplashOverlay: React.FC<SpiritualSplashOverlayProps> = ({
       {/* Hidden Direct Autoplay Quranic Recitation Element */}
       <audio
         ref={audioRef}
-        src={audioUrl}
         preload="auto"
         playsInline
         onPlaying={() => {
@@ -230,6 +213,20 @@ export const SpiritualSplashOverlay: React.FC<SpiritualSplashOverlayProps> = ({
         }}
         onError={() => {
           liveAudioActiveRef.current = false;
+          const nextIdx = urlAttemptIdxRef.current + 1;
+          const nextUrl = resolvedUrlsRef.current[nextIdx];
+          const el = audioRef.current;
+          if (nextUrl && el && !completedRef.current) {
+            urlAttemptIdxRef.current = nextIdx;
+            el.src = nextUrl;
+            el.load();
+            const playPromise = el.play();
+            if (playPromise && typeof playPromise.catch === 'function') {
+              playPromise.catch(() => {
+                // fallback timer completes cleanly
+              });
+            }
+          }
         }}
       />
 
@@ -412,7 +409,7 @@ export const SpiritualSplashOverlay: React.FC<SpiritualSplashOverlayProps> = ({
           </blockquote>
 
           <p className="text-xs sm:text-sm font-semibold text-[#F3D078]/90">
-            سورة {ayah.surahNameAr} · الآية {ayah.ayahNumberAr} · القارئ: الشيخ مشاري العفاسي
+            سورة {ayah.surahNameAr} · الآية {ayah.ayahNumberAr} · القارئ: {reciter.nameAr}
           </p>
         </section>
       </main>
@@ -422,7 +419,7 @@ export const SpiritualSplashOverlay: React.FC<SpiritualSplashOverlayProps> = ({
         {phase === 'reciting' ? (
           <div className="w-full space-y-2.5">
             <div
-              className="w-full h-1.5 rounded-full bg-[#09241B] border border-[#D4AF37]/25 overflow-hidden"
+              className="w-full h-1.5 rounded-full bg-[#09241B] border border-[#D4AF37]/25 overflow-hidden tabular-nums"
               role="progressbar"
               aria-valuemin={0}
               aria-valuemax={100}

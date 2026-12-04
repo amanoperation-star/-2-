@@ -191,7 +191,21 @@ export interface UserSettings {
   asmaAllahIntervalHours?: 2 | 3 | 4 | 6 | 12;
   asmaAllahVoiceMode?: AsmaAllahVoiceMode;
   asmaAllahRespectQuietHours?: boolean;
+  // قارئ تلاوة البداية (شاشة الافتتاح الروحانية)
+  startupReciterMode?: StartupReciterMode;
 }
+
+export type StartupReciterId =
+  | 'mishary'
+  | 'dosari'
+  | 'muaiqly'
+  | 'abdulbasit'
+  | 'minshawi'
+  | 'qatami'
+  | 'husary'
+  | 'ghamdi'
+  | 'abbad';
+export type StartupReciterMode = 'rotate' | StartupReciterId;
 
 export type DuhaVerseVoiceMode = 'rotate' | 'qatami' | 'dosari' | 'alafasy';
 export type AsmaAllahVoiceMode = 'radio_tv' | 'calm_sheikh' | 'rotate';

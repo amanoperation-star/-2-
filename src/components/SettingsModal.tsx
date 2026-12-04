@@ -49,6 +49,8 @@ import {
   PrayerTimeData,
   AppThemeId,
   AutoThemeTriggerMode,
+  StartupReciterMode,
+  StartupReciterId,
 } from '../types';
 import { CITIES, CALCULATION_METHODS_LIST, calculatePrayerTimes } from '../utils/prayerCalculator';
 import { GPS_CUSTOM_LOCATION_ID } from '../utils/gpsLocation';
@@ -71,6 +73,14 @@ import {
   IqamaVoiceProfile,
   AudioPlayerState,
 } from '../utils/audioAdhan';
+import {
+  STARTUP_RECITERS,
+  STARTUP_SPLASH_AYAHS,
+  StartupReciterProfile,
+  getStartupReciterById,
+  normalizeStartupReciterMode,
+  resolveStartupAyahPlayableUrls,
+} from '../utils/startupRecitersData';
 import {
   getAudioSourcesCacheMap,
   downloadAudioUrlsForOffline,
@@ -279,6 +289,15 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [salawatErrorMsg, setSalawatErrorMsg] = useState<string | null>(null);
   const [adhkarErrorMsg, setAdhkarErrorMsg] = useState<string | null>(null);
 
+  const [startupReciterMode, setStartupReciterMode] = useState<StartupReciterMode>(
+    normalizeStartupReciterMode(settings.startupReciterMode)
+  );
+  const [previewingStartupReciterId, setPreviewingStartupReciterId] = useState<StartupReciterId | null>(null);
+  const [startupPreviewState, setStartupPreviewState] = useState<'idle' | 'loading' | 'playing'>('idle');
+  const [startupPreviewErrorMsg, setStartupPreviewErrorMsg] = useState<string | null>(null);
+  const startupPreviewAudioRef = useRef<HTMLAudioElement | null>(null);
+  const startupPreviewNonceRef = useRef<number>(0);
+
   // Iqama Voice & Auto-Play State
   const [iqamaAutoPlayEnabled, setIqamaAutoPlayEnabled] = useState<boolean>(settings.iqamaAutoPlayEnabled ?? true);
   const [iqamaVoiceMode, setIqamaVoiceMode] = useState<
@@ -482,6 +501,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       setSalawatScheduleEnabled(Boolean(s.salawatScheduleEnabled));
       setSalawatStartTime(s.salawatStartTime || '07:00');
       setSalawatEndTime(s.salawatEndTime || '22:00');
+      setStartupReciterMode(normalizeStartupReciterMode(s.startupReciterMode));
+      setStartupPreviewErrorMsg(null);
       setPreAdhanVoiceMode(
         s.preAdhanVoiceMode &&
           ['rotate', 'mishary', 'dosari', 'muaiqly', 'minshawi', 'abdulbasit', 'qatami'].includes(
@@ -583,6 +604,38 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       targetEl.scrollIntoView({ behavior: 'smooth', inline: 'center', block: 'nearest' });
     }
   };
+
+  const stopStartupReciterPreview = React.useCallback(() => {
+    startupPreviewNonceRef.current += 1;
+    const el = startupPreviewAudioRef.current;
+    if (el) {
+      try {
+        el.pause();
+        el.currentTime = 0;
+      } catch {
+        // ignore audio reset error
+      }
+    }
+    setPreviewingStartupReciterId(null);
+    setStartupPreviewState('idle');
+  }, []);
+
+  useEffect(() => {
+    if (!isOpen) {
+      stopStartupReciterPreview();
+    }
+  }, [isOpen, stopStartupReciterPreview]);
+
+  useEffect(() => {
+    const handleOtherAudioStarted = () => {
+      stopStartupReciterPreview();
+    };
+    window.addEventListener('mihrab_stop_background_media', handleOtherAudioStarted);
+    return () => {
+      window.removeEventListener('mihrab_stop_background_media', handleOtherAudioStarted);
+      stopStartupReciterPreview();
+    };
+  }, [stopStartupReciterPreview]);
 
   if (!isOpen) return null;
 
@@ -735,6 +788,78 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     }
   };
 
+  const handleToggleStartupReciterPreview = async (reciterId: StartupReciterId) => {
+    setStartupPreviewErrorMsg(null);
+    if (
+      (startupPreviewState === 'playing' || startupPreviewState === 'loading') &&
+      previewingStartupReciterId === reciterId
+    ) {
+      stopStartupReciterPreview();
+      return;
+    }
+
+    adhanPlayer.stop();
+    stopStartupReciterPreview();
+
+    const nonce = ++startupPreviewNonceRef.current;
+    const profile = getStartupReciterById(reciterId);
+    const sampleAyah = STARTUP_SPLASH_AYAHS[0];
+
+    setPreviewingStartupReciterId(reciterId);
+    setStartupPreviewState('loading');
+
+    try {
+      const urls = await resolveStartupAyahPlayableUrls(profile, sampleAyah);
+      if (nonce !== startupPreviewNonceRef.current) return;
+
+      if (!startupPreviewAudioRef.current) {
+        startupPreviewAudioRef.current = new Audio();
+      }
+      const el = startupPreviewAudioRef.current;
+
+      for (const url of urls) {
+        if (nonce !== startupPreviewNonceRef.current) return;
+        try {
+          el.pause();
+          el.currentTime = 0;
+          el.src = url;
+          el.load();
+          el.onended = () => {
+            if (nonce === startupPreviewNonceRef.current) {
+              setPreviewingStartupReciterId(null);
+              setStartupPreviewState('idle');
+            }
+          };
+          el.onerror = null;
+          await el.play();
+          if (nonce !== startupPreviewNonceRef.current) {
+            el.pause();
+            el.currentTime = 0;
+            return;
+          }
+          setStartupPreviewState('playing');
+          return;
+        } catch {
+          // try next mirror URL
+        }
+      }
+
+      if (nonce === startupPreviewNonceRef.current) {
+        setPreviewingStartupReciterId(null);
+        setStartupPreviewState('idle');
+        setStartupPreviewErrorMsg(
+          `تعذّر تشغيل معاينة ${profile.nameAr} حالياً؛ تأكد من اتصال الإنترنت ليتم حفظها دون نت.`
+        );
+      }
+    } catch {
+      if (nonce === startupPreviewNonceRef.current) {
+        setPreviewingStartupReciterId(null);
+        setStartupPreviewState('idle');
+        setStartupPreviewErrorMsg('تعذّر تحميل التلاوة للمعاينة حالياً.');
+      }
+    }
+  };
+
   const handleToggleIqamaPreview = (voiceIdOrMode: string = iqamaVoiceMode, prayerNameAr?: string) => {
     if (
       (playerState === 'playing' || playerState === 'loading') &&
@@ -853,6 +978,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       salawatScheduleEnabled,
       salawatStartTime,
       salawatEndTime,
+      startupReciterMode,
       cityId: chosenCity.id,
       customLocation: chosenCity.id === GPS_CUSTOM_LOCATION_ID ? chosenCity : undefined,
       autoLocation: chosenCity.id === GPS_CUSTOM_LOCATION_ID ? true : settings.autoLocation,
@@ -4756,7 +4882,142 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             </div>
           </div>
 
-          {/* 6. Calculation Method & City */}
+          {/* 6. Startup Splash Screen Multi-Reciter Selection */}
+          <div className="p-5 rounded-2xl bg-[#03201a]/85 border border-[#e5b869]/35 space-y-4 shadow-lg">
+            <div className="flex items-center justify-between flex-wrap gap-2">
+              <span className="text-xs text-slate-300">
+                تعمل بالإنترنت وتُحفظ تلقائياً دون نت بعد أول تشغيل
+              </span>
+
+              <div className="flex items-center gap-2 text-[#fbbf24] font-bold text-base font-amiri">
+                <span className="text-lg">6. قارئ تلاوة البداية (شاشة الافتتاح)</span>
+                <BookOpen className="w-5 h-5 text-[#fbbf24]" />
+              </div>
+            </div>
+
+            {startupPreviewErrorMsg && (
+              <div className="p-3 rounded-xl bg-amber-950/70 border border-amber-500/40 text-amber-200 text-xs text-right">
+                {startupPreviewErrorMsg}
+              </div>
+            )}
+
+            {/* Auto-rotate across all 9 approved reciters */}
+            <button
+              type="button"
+              onClick={() => {
+                setStartupReciterMode('rotate');
+                onUpdateSettings({ startupReciterMode: 'rotate' });
+              }}
+              className={`w-full min-h-[56px] p-3.5 rounded-2xl border text-right transition-all flex items-center justify-between gap-3 ${
+                startupReciterMode === 'rotate'
+                  ? 'bg-gradient-to-br from-[#073f34] to-[#03221c] border-[#fbbf24] ring-2 ring-[#e5b869]/40 shadow-[0_0_20px_rgba(229,184,105,0.18)]'
+                  : 'bg-[#041814]/90 border-[#e5b869]/20 hover:border-[#e5b869]/50'
+              }`}
+            >
+              <span className="text-[11px] font-bold text-[#fbbf24] shrink-0">
+                تناوب تلقائي
+              </span>
+              <div className="flex-1 text-right">
+                <div className="text-sm font-bold text-white font-amiri">
+                  التبديل التلقائي بين القراء التسعة عند كل فتح للتطبيق
+                </div>
+                <div className="text-[11px] text-slate-300 mt-0.5">
+                  يتغيّر القارئ تلقائياً في كل مرة · العفاسي · الدوسري · المعيقلي · عبد الباسط · المنشاوي · القطامي · الحصري · الغامدي · فارس عباد
+                </div>
+              </div>
+              <span
+                className={`w-4 h-4 rounded-full border flex items-center justify-center shrink-0 ${
+                  startupReciterMode === 'rotate' ? 'border-[#fbbf24] bg-[#fbbf24]/25' : 'border-slate-600'
+                }`}
+              >
+                {startupReciterMode === 'rotate' && <span className="w-2 h-2 rounded-full bg-[#fbbf24]" />}
+              </span>
+            </button>
+
+            {/* Specific Reciter Picker Grid */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              {STARTUP_RECITERS.map((reciter: StartupReciterProfile, idx: number) => {
+                const isSelected = startupReciterMode === reciter.id;
+                const isThisPlaying =
+                  startupPreviewState === 'playing' && previewingStartupReciterId === reciter.id;
+                const isThisLoading =
+                  startupPreviewState === 'loading' && previewingStartupReciterId === reciter.id;
+                const isLastOdd =
+                  idx === STARTUP_RECITERS.length - 1 && STARTUP_RECITERS.length % 2 === 1;
+                return (
+                  <div
+                    key={reciter.id}
+                    onClick={() => {
+                      setStartupReciterMode(reciter.id);
+                      onUpdateSettings({ startupReciterMode: reciter.id });
+                    }}
+                    role="button"
+                    tabIndex={0}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        setStartupReciterMode(reciter.id);
+                        onUpdateSettings({ startupReciterMode: reciter.id });
+                      }
+                    }}
+                    className={`min-h-[56px] p-3 rounded-xl border text-right transition-all cursor-pointer flex items-center justify-between gap-2.5 ${
+                      isLastOdd ? 'sm:col-span-2' : ''
+                    } ${
+                      isSelected
+                        ? 'bg-gradient-to-br from-[#073f34] to-[#03221c] border-[#fbbf24] ring-1 ring-[#e5b869]/40'
+                        : 'bg-[#041814]/90 border-[#e5b869]/20 hover:border-[#e5b869]/50'
+                    }`}
+                  >
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        void handleToggleStartupReciterPreview(reciter.id);
+                      }}
+                      className={`min-h-[40px] px-3 py-1.5 rounded-lg border text-[11px] font-bold flex items-center gap-1.5 shrink-0 transition-all ${
+                        isThisPlaying || isThisLoading
+                          ? 'bg-[#fbbf24] text-slate-950 border-[#fbbf24]'
+                          : 'bg-[#031914] text-[#fbbf24] border-[#e5b869]/35 hover:border-[#fbbf24]'
+                      }`}
+                      title={`معاينة تلاوة ${reciter.nameAr}`}
+                    >
+                      {isThisLoading ? (
+                        <>
+                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                          <span>تحضير</span>
+                        </>
+                      ) : isThisPlaying ? (
+                        <>
+                          <Square className="w-3.5 h-3.5 fill-current" />
+                          <span>إيقاف</span>
+                        </>
+                      ) : (
+                        <>
+                          <Play className="w-3.5 h-3.5 fill-current" />
+                          <span>استماع</span>
+                        </>
+                      )}
+                    </button>
+
+                    <div className="flex-1 min-w-0 text-right">
+                      <div className="text-xs font-bold text-white truncate">{reciter.nameAr}</div>
+                      <div className="text-[11px] text-slate-400 truncate mt-0.5">{reciter.styleAr}</div>
+                    </div>
+
+                    <span
+                      className={`w-3.5 h-3.5 rounded-full border flex items-center justify-center shrink-0 ${
+                        isSelected ? 'border-[#fbbf24] bg-[#fbbf24]/25' : 'border-slate-600'
+                      }`}
+                    >
+                      {isSelected && <span className="w-1.5 h-1.5 rounded-full bg-[#fbbf24]" />}
+                    </span>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* 7. Calculation Method & City */}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div className="p-5 rounded-2xl bg-[#03201a]/85 border border-[#e5b869]/35 space-y-3 shadow-lg">
               <label className="flex items-center justify-end gap-2 text-[#fbbf24] font-bold text-base font-amiri">

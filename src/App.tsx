@@ -22,6 +22,10 @@ import { FullScreenAdhanModal } from './components/FullScreenAdhanModal';
 import { IstikharaHajahModal } from './components/IstikharaHajahModal';
 import { WidgetStudioModal } from './components/WidgetStudioModal';
 import { SpiritualSplashOverlay } from './components/SpiritualSplashOverlay';
+import {
+  normalizeStartupReciterMode,
+  STARTUP_RECITER_STORAGE_KEY,
+} from './utils/startupRecitersData';
 import { PrayerWidgetPreview } from './components/PrayerWidgetPreview';
 import { PostPrayerTasbihModal } from './components/PostPrayerTasbihModal';
 import { ScheduledAdhkarModal, ScheduledAdhkarModalState } from './components/ScheduledAdhkarModal';
@@ -493,6 +497,10 @@ export default function App() {
       (typeof window !== 'undefined' ? localStorage.getItem('salawat_start_time') : '07:00') || '07:00',
     salawatEndTime:
       (typeof window !== 'undefined' ? localStorage.getItem('salawat_end_time') : '22:00') || '22:00',
+    startupReciterMode: (() => {
+      if (typeof window === 'undefined') return 'rotate';
+      return normalizeStartupReciterMode(localStorage.getItem(STARTUP_RECITER_STORAGE_KEY));
+    })(),
     lastThirdNightEnabled:
       typeof window !== 'undefined' && localStorage.getItem('last_third_night_enabled') !== null
         ? localStorage.getItem('last_third_night_enabled') === 'true'
@@ -952,13 +960,16 @@ export default function App() {
     isStandbyModeOpen,
   ]);
   const deferredSalawatPendingRef = React.useRef<boolean>(false);
+  const deferredSalawatSinceMsRef = React.useRef<number>(0);
   const lastCompletedAdhanTargetMsRef = React.useRef<number>(0);
   const salawatResumeAfterMsRef = React.useRef<number>(0);
+  const salawatTestReqSeqRef = React.useRef<number>(0);
   const playDuhaVerseAudioRef = React.useRef<
     (verse: DuhaSunriseVerse, reciter: DuhaVerseReciterInfo, continuous?: boolean) => void
   >(() => {});
 
   const dismissActiveSalawatForAdhan = useCallback(() => {
+    salawatTestReqSeqRef.current += 1;
     adhanPlayer.stopSalawat();
     setActiveSalawatToast(null);
     void backgroundService.cancelSalawatNotification();
@@ -1947,15 +1958,37 @@ export default function App() {
       void handleNativeShortcut();
       void reconcileNativeInteractiveState();
     };
+    const onNativeSalawatStarted = () => {
+      salawatTestReqSeqRef.current += 1;
+      adhanPlayer.stopSalawat();
+      setActiveSalawatToast(null);
+    };
+
+    const onWebAudioStopForNativeTest = (evt: Event) => {
+      const detail = (evt as CustomEvent<{ type?: string }>).detail;
+      salawatTestReqSeqRef.current += 1;
+      if (detail?.type === 'salawat') {
+        adhanPlayer.stopSalawat();
+        setActiveSalawatToast(null);
+      } else {
+        adhanPlayer.stop();
+        setActiveSalawatToast(null);
+      }
+    };
+
     window.addEventListener('mihrabNativeShortcutCheck', onShortcutEvent);
     window.addEventListener('mihrabNativeAdhanTriggered', onNativeAdhanTriggered);
     window.addEventListener('mihrabNativeAsmaTriggered', onNativeAsmaTriggered);
+    window.addEventListener('mihrabNativeSalawatStarted', onNativeSalawatStarted);
+    window.addEventListener('mihrab_stop_web_audio_for_native_test', onWebAudioStopForNativeTest);
     window.addEventListener('mihrab_open_asma_modal', onOpenAsmaEvent);
     return () => {
       unsubResume();
       window.removeEventListener('mihrabNativeShortcutCheck', onShortcutEvent);
       window.removeEventListener('mihrabNativeAdhanTriggered', onNativeAdhanTriggered);
       window.removeEventListener('mihrabNativeAsmaTriggered', onNativeAsmaTriggered);
+      window.removeEventListener('mihrabNativeSalawatStarted', onNativeSalawatStarted);
+      window.removeEventListener('mihrab_stop_web_audio_for_native_test', onWebAudioStopForNativeTest);
       window.removeEventListener('mihrab_open_asma_modal', onOpenAsmaEvent);
     };
   }, [prayerTimes, handleOpenFullScreenAdhanModal, openAsmaAllahModal, settings.meetingModeEnabled]);
@@ -2419,6 +2452,20 @@ export default function App() {
 
     let cancelled = false;
     let nativeHydrated = !isNativeAndroidApp();
+    let isBooting = false;
+    let isTriggerInFlight = false;
+
+    const markDeferred = (atMs: number) => {
+      if (!deferredSalawatPendingRef.current) {
+        deferredSalawatSinceMsRef.current = atMs;
+      }
+      deferredSalawatPendingRef.current = true;
+    };
+
+    const clearDeferred = () => {
+      deferredSalawatPendingRef.current = false;
+      deferredSalawatSinceMsRef.current = 0;
+    };
 
     const syncNativeSalawatTimestamp = async (): Promise<void> => {
       if (!isNativeAndroidApp()) {
@@ -2433,6 +2480,12 @@ export default function App() {
           nativeState.salawatLastFiredMs > readStoredTimestampMs(SALAWAT_LAST_FIRED_STORAGE_KEY)
         ) {
           writeStoredTimestampMs(SALAWAT_LAST_FIRED_STORAGE_KEY, nativeState.salawatLastFiredMs);
+          if (
+            deferredSalawatPendingRef.current &&
+            nativeState.salawatLastFiredMs >= deferredSalawatSinceMsRef.current
+          ) {
+            clearDeferred();
+          }
         }
       } catch {
         // ignore native read errors
@@ -2441,121 +2494,148 @@ export default function App() {
       }
     };
 
-    let isTriggerInFlight = false;
-
     const maybeTriggerSalawat = async () => {
       if (cancelled || !nativeHydrated || isTriggerInFlight) return;
+      isTriggerInFlight = true;
+      try {
+        const now = new Date();
+        const nowMs = now.getTime();
 
-      const now = new Date();
-      const nowMs = now.getTime();
-
-      if (
-        (quietEnabled && isWithinPeriodicQuietHours(now, quietStart, quietEnd)) ||
-        (scheduleEnabled && !isWithinTimeWindow(now, scheduleStart, scheduleEnd)) ||
-        shouldSuppressGeneralNotification(loadQuietModeState(), now)
-      ) {
-        deferredSalawatPendingRef.current = false;
-        return;
-      }
-
-      const storedAnchorMs = readStoredTimestampMs(SALAWAT_ANCHOR_STORAGE_KEY);
-      const lastFiredMs = readStoredTimestampMs(SALAWAT_LAST_FIRED_STORAGE_KEY);
-      if (storedAnchorMs <= 0 && lastFiredMs <= 0) {
-        writeStoredTimestampMs(SALAWAT_ANCHOR_STORAGE_KEY, nowMs);
-        return;
-      }
-
-      const effectiveAnchorMs = Math.max(storedAnchorMs, salawatConfigUpdatedAtRef.current);
-      const baselineMs = Math.max(effectiveAnchorMs, lastFiredMs);
-      const isIntervalDue = nowMs >= baselineMs + intervalMs;
-      const isDeferredDue = deferredSalawatPendingRef.current;
-
-      if (!isIntervalDue && !isDeferredDue) {
-        return;
-      }
-
-      const currentPlayerType = adhanPlayer.getActiveType();
-      const currentPlayerState = adhanPlayer.getState();
-      const isWebAdhanOrPrayerBusy =
-        fullScreenAdhanOpenRef.current ||
-        ((currentPlayerState === 'playing' || currentPlayerState === 'loading') &&
-          (currentPlayerType === 'adhan' ||
-            currentPlayerType === 'dua' ||
-            currentPlayerType === 'pre_adhan_reminder' ||
-            currentPlayerType === 'iqama'));
-
-      const conflict = evaluateAdhanSalawatConflict({
-        nowMs,
-        prayerTimes: prayerTimesRef.current,
-        settings: settingsRef.current,
-        completedAdhanTargetMs: lastCompletedAdhanTargetMsRef.current,
-      });
-
-      const inCalmResumePause = nowMs < salawatResumeAfterMsRef.current;
-
-      if (isWebAdhanOrPrayerBusy || conflict.blocked || inCalmResumePause) {
-        deferredSalawatPendingRef.current = true;
-        return;
-      }
-
-      if (isNativeAndroidApp()) {
-        isTriggerInFlight = true;
-        try {
-          const nativeAdhanState = await getNativeAdhanPlaybackState();
-          if (cancelled) return;
-          if (nativeAdhanState?.active) {
-            deferredSalawatPendingRef.current = true;
-            return;
-          }
-        } catch {
-          // ignore bridge inspection errors
-        } finally {
-          isTriggerInFlight = false;
+        if (
+          (quietEnabled && isWithinPeriodicQuietHours(now, quietStart, quietEnd)) ||
+          (scheduleEnabled && !isWithinTimeWindow(now, scheduleStart, scheduleEnd)) ||
+          shouldSuppressGeneralNotification(loadQuietModeState(), now)
+        ) {
+          clearDeferred();
+          return;
         }
-      }
 
-      // Re-check Quiet Mode / Adhan status after async native check
-      const afterNow = new Date();
-      const afterNowMs = afterNow.getTime();
-      if (
-        cancelled ||
-        fullScreenAdhanOpenRef.current ||
-        afterNowMs < salawatResumeAfterMsRef.current ||
-        (quietEnabled && isWithinPeriodicQuietHours(afterNow, quietStart, quietEnd)) ||
-        (scheduleEnabled && !isWithinTimeWindow(afterNow, scheduleStart, scheduleEnd)) ||
-        shouldSuppressGeneralNotification(loadQuietModeState(), afterNow)
-      ) {
-        return;
-      }
+        const storedAnchorMs = readStoredTimestampMs(SALAWAT_ANCHOR_STORAGE_KEY);
+        const lastFiredMs = readStoredTimestampMs(SALAWAT_LAST_FIRED_STORAGE_KEY);
+        if (storedAnchorMs <= 0 && lastFiredMs <= 0) {
+          writeStoredTimestampMs(SALAWAT_ANCHOR_STORAGE_KEY, nowMs);
+          return;
+        }
 
-      // If Sheikh Sayed Al-Naqshabandi (or another Salawat track) is still playing, do not cut it off or chain immediately
-      if (adhanPlayer.getActiveType() === 'salawat' && adhanPlayer.getState() !== 'idle') {
-        deferredSalawatPendingRef.current = false;
-        writeStoredTimestampMs(SALAWAT_LAST_FIRED_STORAGE_KEY, afterNowMs);
-        void recordNativeSalawatFired(afterNowMs);
-        return;
-      }
+        if (
+          deferredSalawatPendingRef.current &&
+          lastFiredMs > 0 &&
+          lastFiredMs >= deferredSalawatSinceMsRef.current
+        ) {
+          clearDeferred();
+        }
 
-      const spokenProfile = adhanPlayer.playSalawat(settings.salawatVoiceMode || 'rotate', {
-        isAutoTrigger: true,
-      });
-      if (spokenProfile) {
-        deferredSalawatPendingRef.current = false;
-        writeStoredTimestampMs(SALAWAT_LAST_FIRED_STORAGE_KEY, afterNowMs);
-        void recordNativeSalawatFired(afterNowMs);
-        setActiveSalawatToast(spokenProfile);
-        void backgroundService.sendSalawatNotification(
-          spokenProfile.nameAr,
-          spokenProfile.formulaAr,
-          { isTest: false }
-        );
+        const effectiveAnchorMs = Math.max(storedAnchorMs, salawatConfigUpdatedAtRef.current);
+        const baselineMs = Math.max(effectiveAnchorMs, lastFiredMs);
+        const isIntervalDue = nowMs >= baselineMs + intervalMs;
+        const isDeferredDue = deferredSalawatPendingRef.current;
+
+        if (!isIntervalDue && !isDeferredDue) {
+          return;
+        }
+
+        const currentPlayerType = adhanPlayer.getActiveType();
+        const currentPlayerState = adhanPlayer.getState();
+        if (currentPlayerType === 'salawat' && currentPlayerState !== 'idle') {
+          clearDeferred();
+          return;
+        }
+
+        const isWebAdhanOrPrayerBusy =
+          fullScreenAdhanOpenRef.current ||
+          ((currentPlayerState === 'playing' || currentPlayerState === 'loading') &&
+            (currentPlayerType === 'adhan' ||
+              currentPlayerType === 'dua' ||
+              currentPlayerType === 'adhkar' ||
+              currentPlayerType === 'pre_adhan_reminder' ||
+              currentPlayerType === 'iqama' ||
+              currentPlayerType === 'qiyam_verse' ||
+              currentPlayerType === 'asma_allah'));
+
+        const conflict = evaluateAdhanSalawatConflict({
+          nowMs,
+          prayerTimes: prayerTimesRef.current,
+          settings: settingsRef.current,
+          completedAdhanTargetMs: lastCompletedAdhanTargetMsRef.current,
+        });
+
+        const inCalmResumePause = nowMs < salawatResumeAfterMsRef.current;
+
+        if (isWebAdhanOrPrayerBusy || conflict.blocked || inCalmResumePause) {
+          markDeferred(nowMs);
+          return;
+        }
+
+        if (isNativeAndroidApp()) {
+          try {
+            const nativeAdhanState = await getNativeAdhanPlaybackState();
+            if (cancelled) return;
+            if (nativeAdhanState?.salawatActive) {
+              // Native background service is already reciting Salawat; do not overlap with a second Sheikh
+              clearDeferred();
+              writeStoredTimestampMs(SALAWAT_LAST_FIRED_STORAGE_KEY, Date.now());
+              return;
+            }
+            if (nativeAdhanState?.active || nativeAdhanState?.auxAudioBusy) {
+              markDeferred(nowMs);
+              return;
+            }
+          } catch {
+            // ignore bridge inspection errors
+          }
+        }
+
+        // Re-check Quiet Mode / Adhan / Salawat status after async native check
+        const afterNow = new Date();
+        const afterNowMs = afterNow.getTime();
+        if (
+          cancelled ||
+          fullScreenAdhanOpenRef.current ||
+          afterNowMs < salawatResumeAfterMsRef.current ||
+          (quietEnabled && isWithinPeriodicQuietHours(afterNow, quietStart, quietEnd)) ||
+          (scheduleEnabled && !isWithinTimeWindow(afterNow, scheduleStart, scheduleEnd)) ||
+          shouldSuppressGeneralNotification(loadQuietModeState(), afterNow)
+        ) {
+          return;
+        }
+
+        // If Sheikh Sayed Al-Naqshabandi (or another Salawat track) is still playing, do not cut it off or chain immediately
+        if (adhanPlayer.getActiveType() === 'salawat' && adhanPlayer.getState() !== 'idle') {
+          clearDeferred();
+          writeStoredTimestampMs(SALAWAT_LAST_FIRED_STORAGE_KEY, afterNowMs);
+          void recordNativeSalawatFired(afterNowMs);
+          return;
+        }
+
+        const spokenProfile = adhanPlayer.playSalawat(settings.salawatVoiceMode || 'rotate', {
+          isAutoTrigger: true,
+        });
+        if (spokenProfile) {
+          clearDeferred();
+          writeStoredTimestampMs(SALAWAT_LAST_FIRED_STORAGE_KEY, afterNowMs);
+          void recordNativeSalawatFired(afterNowMs);
+          setActiveSalawatToast(spokenProfile);
+          void backgroundService.sendSalawatNotification(
+            spokenProfile.nameAr,
+            spokenProfile.formulaAr,
+            { isTest: false }
+          );
+        }
+      } finally {
+        isTriggerInFlight = false;
       }
     };
 
     const boot = async () => {
-      await syncNativeSalawatTimestamp();
-      if (!cancelled) {
-        void maybeTriggerSalawat();
+      if (isBooting || cancelled) return;
+      isBooting = true;
+      try {
+        await syncNativeSalawatTimestamp();
+        if (!cancelled) {
+          await maybeTriggerSalawat();
+        }
+      } finally {
+        isBooting = false;
       }
     };
     void boot();
@@ -3037,7 +3117,12 @@ export default function App() {
     return () => window.clearTimeout(dismissTimer);
   }, [activeIqamaToast]);
 
-  const handleTestSalawat = (voiceMode?: string) => {
+  const handleTestSalawat = async (voiceMode?: string) => {
+    const reqSeq = ++salawatTestReqSeqRef.current;
+    if (isNativeAndroidApp()) {
+      await backgroundService.cancelSalawatNotification();
+      if (reqSeq !== salawatTestReqSeqRef.current) return;
+    }
     const profile = adhanPlayer.playSalawat(voiceMode || settings.salawatVoiceMode || 'rotate', {
       isAutoTrigger: false,
     });
@@ -3316,6 +3401,11 @@ export default function App() {
         const normalizedSalawatVoice = normalizeSalawatVoiceMode(newSettings.salawatVoiceMode);
         updated.salawatVoiceMode = normalizedSalawatVoice;
         localStorage.setItem('salawat_voice_mode', normalizedSalawatVoice);
+      }
+      if (newSettings.startupReciterMode) {
+        const normalizedStartupReciter = normalizeStartupReciterMode(newSettings.startupReciterMode);
+        updated.startupReciterMode = normalizedStartupReciter;
+        localStorage.setItem(STARTUP_RECITER_STORAGE_KEY, normalizedStartupReciter);
       }
       if (typeof newSettings.salawatScheduleEnabled === 'boolean') {
         localStorage.setItem('salawat_schedule_enabled', String(newSettings.salawatScheduleEnabled));
@@ -4069,7 +4159,9 @@ export default function App() {
               currentLocation={currentLocation}
               settings={settings}
               onUpdateSettings={handleUpdateSettings}
-              onTestSalawat={() => handleTestSalawat()}
+              onTestSalawat={() => {
+                void handleTestSalawat();
+              }}
               onTestPreAdhan={(prayerNameAr, isAutoTrigger) =>
                 handleTestPreAdhan(undefined, prayerNameAr, isAutoTrigger)
               }
@@ -4644,8 +4736,10 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => {
-                  adhanPlayer.stop();
+                  salawatTestReqSeqRef.current += 1;
+                  adhanPlayer.stopSalawat();
                   setActiveSalawatToast(null);
+                  void backgroundService.cancelSalawatNotification();
                 }}
                 className="text-slate-400 hover:text-[#fbbf24] text-xs px-1.5 py-0.5 rounded-lg border border-transparent hover:border-[#e5b869]/30 transition-colors"
                 aria-label="إغلاق"
@@ -4665,7 +4759,7 @@ export default function App() {
               <div className="flex items-center gap-1.5 shrink-0">
                 <button
                   type="button"
-                  onClick={() => handleTestSalawat('rotate')}
+                  onClick={() => void handleTestSalawat('rotate')}
                   className="px-2.5 py-1 rounded-lg bg-[#073a2f] border border-[#e5b869]/35 hover:border-[#fbbf24] text-[#fbbf24] text-[11px] font-bold transition-all"
                 >
                   صوت شيخ آخر
@@ -4673,8 +4767,10 @@ export default function App() {
                 <button
                   type="button"
                   onClick={() => {
-                    adhanPlayer.stop();
+                    salawatTestReqSeqRef.current += 1;
+                    adhanPlayer.stopSalawat();
                     setActiveSalawatToast(null);
+                    void backgroundService.cancelSalawatNotification();
                   }}
                   className="px-2.5 py-1 rounded-lg bg-[#041814] border border-slate-700 hover:border-rose-400/50 text-slate-300 hover:text-rose-300 text-[11px] font-bold transition-all"
                 >
@@ -4898,6 +4994,7 @@ export default function App() {
       {/* Independent Spiritual Audio Splash Overlay (does not modify main app screen) */}
       <SpiritualSplashOverlay
         isOpen={showSplashOverlay && !fullScreenAdhanState.isOpen}
+        startupReciterMode={settings.startupReciterMode || 'rotate'}
         onEnterCommute={() => {
           setShowSplashOverlay(false);
           setActiveTab('commute');

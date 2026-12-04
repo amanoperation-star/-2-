@@ -110,6 +110,21 @@ public class MainActivity extends BridgeActivity {
         }
     }
 
+    public static void dispatchNativeSalawatStartedEvent() {
+        MainActivity activity = activeInstance.get();
+        if (activity == null || activity.getBridge() == null || activity.getBridge().getWebView() == null) {
+            return;
+        }
+        try {
+            final String script =
+                "window.dispatchEvent(new CustomEvent('mihrabNativeSalawatStarted'));";
+            WebView webView = activity.getBridge().getWebView();
+            webView.post(() -> webView.evaluateJavascript(script, null));
+        } catch (Exception ignored) {
+            // ignore
+        }
+    }
+
     private boolean handleShortcutIntent(Intent intent) {
         if (intent == null) return false;
         boolean found = false;

@@ -189,14 +189,16 @@ public class MihrabAudioService extends Service {
 
         if (ACTION_PLAY_SALAWAT.equals(action)) {
             boolean forceRestart = intent.getBooleanExtra("force_restart", false);
-            boolean alreadyPlayingSalawat = false;
-            try {
-                alreadyPlayingSalawat =
-                    mediaPlayer != null
-                        && mediaPlayer.isPlaying()
-                        && "salawat".equals(currentMode);
-            } catch (Exception ignored) {
-                alreadyPlayingSalawat = false;
+            boolean alreadyPlayingSalawat = salawatPlaying && "salawat".equals(currentMode);
+            if (!alreadyPlayingSalawat) {
+                try {
+                    alreadyPlayingSalawat =
+                        mediaPlayer != null
+                            && mediaPlayer.isPlaying()
+                            && "salawat".equals(currentMode);
+                } catch (Exception ignored) {
+                    alreadyPlayingSalawat = false;
+                }
             }
             if (alreadyPlayingSalawat && !forceRestart) {
                 return START_NOT_STICKY;

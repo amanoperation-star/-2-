@@ -108,6 +108,8 @@ interface WidgetBridgePluginInterface {
 
 export interface NativeAdhanPlaybackState {
   active: boolean;
+  salawatActive?: boolean;
+  auxAudioBusy?: boolean;
   stage: 'adhan' | 'dua';
   prayerKey: string;
   prayerNameAr: string;
@@ -465,6 +467,11 @@ export async function testNativeBackgroundAlarm(
 ): Promise<{ triggered: boolean }> {
   if (!isNativeAndroidApp()) return { triggered: false };
   try {
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(
+        new CustomEvent('mihrab_stop_web_audio_for_native_test', { detail: { type } })
+      );
+    }
     return await WidgetBridge.testBackgroundAlarmNow({ type });
   } catch {
     return { triggered: false };
@@ -574,6 +581,8 @@ export async function getNativeAdhanPlaybackState(): Promise<NativeAdhanPlayback
     if (!res) return null;
     return {
       active: Boolean(res.active),
+      salawatActive: Boolean(res.salawatActive),
+      auxAudioBusy: Boolean(res.auxAudioBusy),
       stage: res.stage === 'dua' ? 'dua' : 'adhan',
       prayerKey: res.prayerKey || 'dhuhr',
       prayerNameAr: res.prayerNameAr || 'الصلاة',
